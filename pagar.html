@@ -43,19 +43,21 @@
 // instead (no real money); a sandbox payment only gives Premium while the webhook's
 // BILLING_ALLOW_TEST_MODE setting is "true", which stays off in production.
 // launch: general launch discount; ended for everyone on 2026-11-16 (owner's decision): live is
-// empty, so the public pays 20 USD/month or 180 USD/year after the 14-day trial. Sandbox keeps its ids for tests.
+// empty, so the public pays 20 USD/month or 180 USD/year after the 7-day trial (14 days until December 2026). Sandbox keeps its ids for tests.
 // mentoria: used instead of launch when Supabase's checkout_offer() says the account came
-// through a mentor (redeemed an access code): 5 USD off the first 2 monthly charges
-// (owner's decision, 2026-11-14). Only once: checkout_offer() says no after a first subscription. If the answer fails, launch (empty) applies.
-// mentorTrial: the 30-day trial price for a mentor's student who entered a code that asks
+// through a mentor (redeemed an access code): 5 USD off the first monthly charge (December 2026 regime;
+// it was the first 2 charges since 2026-11-14, so live uses the same discount as mila). Only once: checkout_offer() says no after a first subscription. If the answer fails, launch (empty) applies.
+// mentorTrial: the 14-day trial price (30 days until December 2026) for a mentor's student who entered a code that asks
 // for a card (owner's decision, 2026-11-19); used only when trial=1 and checkout_offer() says
-// "mentoria". Empty = she gets the normal 14-day trial price.
+// "mentoria". Empty = she gets the normal 7-day trial price.
+// mentoriaBefore / mentorTrialBefore: a student who redeemed her mentor code before the December regime
+// keeps the old deal (owner, 2026-11-28): 5 USD off the first 2 charges and the 30-day trial.
 // influencer / influencerTrial: the same for someone whose first code came from an influencer
-// (checkout_offer() says "influencer"; owner's decision, 2026-11-21): 20-day trial price and
+// (checkout_offer() says "influencer"; owner's decision, 2026-11-21): 10-day trial price (20 until December 2026) and
 // 3 USD off the first monthly charge (17 USD). The discount covers both monthly prices.
 // On the annual plan, influencer is 15 USD off the first year (180 → 165).
 // mila / milaTrial: «Regalo de Mila.Desk», the owner's own codes (checkout_offer() says "mila";
-// owner's decision, 2026-11-24): the same 20-day trial price and 5 USD off the first monthly
+// owner's decision, 2026-11-24): a 15-day trial price (20 until December 2026) and 5 USD off the first monthly
 // charge (15 USD, then 20); annual, 30 USD off the first year (the same discount as the code MDES).
 // Empty = no automatic discount. A creator code typed at checkout replaces it (Paddle
 // takes one discount per checkout).
@@ -64,8 +66,8 @@ const ACCOUNTS = {
     environment: "production",
     token: "live_7dc23360a16139f31621a260c44",
     prices: {
-      monthly: { normal: "pri_01m731brqgkbgyhd65z50benht", trial: "pri_01m732dyjm6vdabkf5d833azv9", launch: "", mentoria: "dsc_01m7ceebmr0j56j6db5tp0ajas", mentorTrial: "pri_01m7tb5kyzxbsxdbth7w24x92c", influencer: "dsc_01m7y8fxs5ytvkkd91h0kee2pn", influencerTrial: "pri_01m7y8dp4wcymae3ag1vbewb3f", mila: "dsc_01m860b5bvh75fepap12c6bmyc", milaTrial: "pri_01m7y8dp4wcymae3ag1vbewb3f" },
-      annual:  { normal: "pri_01m731c1bwrhzv99gy3y123tm3", trial: "pri_01m732errrq9wg2q4tmesbnbgm", launch: "", influencer: "dsc_01m7y91vrwmjm7a0qb4fy2j148", mila: "dsc_01m860defj1jrgwzwc32gbmmmd" }
+      monthly: { normal: "pri_01m731brqgkbgyhd65z50benht", trial: "pri_01m8hcwezvk9tw6tmtctec7ffd", launch: "", mentoria: "dsc_01m860b5bvh75fepap12c6bmyc", mentorTrial: "pri_01m8hcy5sketbft9pz469gqkn9", mentoriaBefore: "dsc_01m7ceebmr0j56j6db5tp0ajas", mentorTrialBefore: "pri_01m7tb5kyzxbsxdbth7w24x92c", influencer: "dsc_01m7y8fxs5ytvkkd91h0kee2pn", influencerTrial: "pri_01m8hcyta5p1kpv2fdnzv07227", influencerTrialBefore: "pri_01m7y8dp4wcymae3ag1vbewb3f", mila: "dsc_01m860b5bvh75fepap12c6bmyc", milaTrial: "pri_01m8hczg364hkp6k1m4mqbr2fg" },
+      annual:  { normal: "pri_01m731c1bwrhzv99gy3y123tm3", trial: "pri_01m8hcxg8hbe7gfvkt3xde2c8j", launch: "", influencer: "dsc_01m7y91vrwmjm7a0qb4fy2j148", mila: "dsc_01m860defj1jrgwzwc32gbmmmd" }
     }
   },
   sandbox: {
@@ -131,19 +133,25 @@ if (!validUid || !priceId || !PADDLE.token) {
     const mentoria = PADDLE.prices[plan] && PADDLE.prices[plan].mentoria;
     if (mentoria || (PADDLE.prices[plan] && (PADDLE.prices[plan].influencer || PADDLE.prices[plan].mila))) {
       try {
-        const res = await fetch("https://sbbcjnsyljjdljoihack.supabase.co/rest/v1/rpc/checkout_offer", {
-          method: "POST",
-          headers: { apikey: "sb_publishable_przw0W41bKFfL3-XOvZdhA_b3ueCU6T", "Content-Type": "application/json" },
-          body: JSON.stringify({ p_user_id: uid }),
-          signal: AbortSignal.timeout(5000)
-        });
-        const offer = res.ok ? await res.json() : null;
+        const rpc = async name => {
+          const res = await fetch("https://sbbcjnsyljjdljoihack.supabase.co/rest/v1/rpc/" + name, {
+            method: "POST",
+            headers: { apikey: "sb_publishable_przw0W41bKFfL3-XOvZdhA_b3ueCU6T", "Content-Type": "application/json" },
+            body: JSON.stringify({ p_user_id: uid }),
+            signal: AbortSignal.timeout(5000)
+          });
+          return res.ok ? res.json() : null;
+        };
+        const offer = await rpc("checkout_offer");
         if (offer === "mentoria" && mentoria) {
-          discountId = mentoria;
-          if (trial && PADDLE.prices[plan].mentorTrial) priceId = PADDLE.prices[plan].mentorTrial;
+          const p = PADDLE.prices[plan], before = p.mentoriaBefore && await rpc("mentor_old_deal").catch(() => false) === true;
+          discountId = before ? p.mentoriaBefore : mentoria;
+          if (trial && p.mentorTrial) priceId = before && p.mentorTrialBefore ? p.mentorTrialBefore : p.mentorTrial;
         } else if (offer === "influencer" && PADDLE.prices[plan].influencer) {
-          discountId = PADDLE.prices[plan].influencer;
-          if (trial && PADDLE.prices[plan].influencerTrial) priceId = PADDLE.prices[plan].influencerTrial;
+          // Like mentors (owner, 2026-11-28): whoever redeemed before the December change keeps the 20 days.
+          const p = PADDLE.prices[plan], before = p.influencerTrialBefore && trial && await rpc("mentor_old_deal").catch(() => false) === true;
+          discountId = p.influencer;
+          if (trial && p.influencerTrial) priceId = before ? p.influencerTrialBefore : p.influencerTrial;
         } else if (offer === "mila" && PADDLE.prices[plan].mila) {
           discountId = PADDLE.prices[plan].mila;
           if (trial && PADDLE.prices[plan].milaTrial) priceId = PADDLE.prices[plan].milaTrial;
@@ -151,9 +159,9 @@ if (!validUid || !priceId || !PADDLE.token) {
       } catch { /* the general launch discount stays */ }
     }
     // Trial: say plainly that nothing is charged today and when the first charge comes
-    // (alliance document, 2026-11-22). Days follow the trial price: mentor 30, influencer 20, else 14.
+    // (alliance document, 2026-11-22). Days follow the trial price: mentor 14, influencer 10, mila 15, else 7.
     if (trial) {
-      const days = priceId === PADDLE.prices[plan].mentorTrial ? 30 : priceId === PADDLE.prices[plan].influencerTrial ? 20 : 14;
+      const p = PADDLE.prices[plan], days = priceId === p.mentorTrialBefore ? 30 : priceId === p.influencerTrialBefore ? 20 : priceId === p.mentorTrial ? 14 : priceId === p.influencerTrial ? 10 : priceId === p.milaTrial ? 15 : 7;
       const first = new Date(Date.now() + days * 864e5).toLocaleDateString(EN ? "en-US" : "es-ES", { day: "numeric", month: "long", year: "numeric" });
       $("trialNote").textContent = EN ? `Nothing is charged today. Your first charge will be on ${first}.` : `No se cobra nada hoy. El primer cobro será el ${first}.`;
       $("trialNote").hidden = false;

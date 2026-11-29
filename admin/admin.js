@@ -43,6 +43,7 @@
     }
     return data;
   }
+  const icon = name => MilaIcons.svg(name); // Lucide line icons instead of emojis (owner, 2026-11-29)
   const rpc = (name, body = {}) => request(`rpc/${name}`, { method: 'POST', body });
   const date = iso => iso ? new Date(iso).toLocaleString('es-DO', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
   const endOfDay = value => value ? new Date(`${value}T23:59:59`).toISOString() : null;
@@ -69,13 +70,13 @@
   function failedTag(r) {
     if (!failedPayment(r)) return '';
     const until = Date.parse(subStates.get(r.user_id).access_until || '');
-    const text = Number.isFinite(until) && until > Date.now() ? `⚠️ Pago fallido · Premium hasta ${date(new Date(until).toISOString())}` : '⚠️ Pago fallido · sin Premium';
-    return ` <span class="tag warn" title="Paddle sigue intentando cobrar; si lo logra, Premium vuelve solo">${esc(text)}</span>`;
+    const text = Number.isFinite(until) && until > Date.now() ? `Pago fallido · Premium hasta ${date(new Date(until).toISOString())}` : 'Pago fallido · sin Premium';
+    return ` <span class="tag warn" title="Paddle sigue intentando cobrar; si lo logra, Premium vuelve solo">${icon('triangle-alert')} ${esc(text)}</span>`;
   }
   function amazonLinkCell(r) {
     const l = amazonLinks.get(r.user_id);
     if (!l) return '';
-    return `<div class="small">🛒 Amazon: ${esc(l.handle || 'ligada')} <button type="button" data-unlink="${esc(r.user_id)}" data-unlink-name="${esc(r.username || r.email)}" title="La próxima vez que use Mila.Desk se liga a la cuenta de Amazon que tenga abierta">Desligar</button></div>`;
+    return `<div class="small">${icon('shopping-cart')} Amazon: ${esc(l.handle || 'ligada')} <button type="button" data-unlink="${esc(r.user_id)}" data-unlink-name="${esc(r.username || r.email)}" title="La próxima vez que use Mila.Desk se liga a la cuenta de Amazon que tenga abierta">Desligar</button></div>`;
   }
   async function unlinkAmazon(button) {
     if (!confirm(`¿Desligar a ${button.dataset.unlinkName} de su cuenta de Amazon? La próxima vez que use Mila.Desk se liga a la cuenta de Amazon que tenga abierta.`)) return;
@@ -96,28 +97,84 @@
       signups = Array.isArray(rows) ? rows : [];
       amazonLinks = new Map((Array.isArray(links) ? links : []).map(l => [l.user_id, l]));
       renderSignups();
+      renderOnline();
       if (grants.length) renderGrants(); // emails and mentors for the access list
     } catch (error) {
       $('signupRows').innerHTML = '<tr><td colspan="6" class="empty">No se pudieron cargar los registros.</td></tr>';
       msg.textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de registros.' : error.message;
     }
   }
-  // 🟢 En línea (owner's request 2026-11-28): who has Mila.Desk open now and who used it today.
+  // 🟢 En línea (owner's requests 2026-11-28 and 11-29): who has Mila.Desk open now, today, this
+  // week, who has Premium but doesn't open it, and each person's card with her visits.
   let presence = null, onlineView = 'ahora';
   async function loadOnline() {
-    try { presence = await rpc('admin_presence'); $('onlineMsg').textContent = ''; }
+    try { presence = await rpc('admin_presence_overview'); $('onlineMsg').textContent = ''; }
     catch (error) { presence = null; $('onlineMsg').textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de «En línea».' : error.message; }
     renderOnline();
   }
+  const ONLINE_VIEWS = {
+    ahora: [p => p.online, 'en línea ahora', 'Nadie en línea en este momento.'],
+    hoy: [p => p.visitsToday > 0 || (p.at && p.at >= new Date().setHours(0, 0, 0, 0)), 'usaron Mila.Desk hoy', 'Nadie ha usado Mila.Desk hoy todavía.'],
+    semana: [p => p.visitsWeek > 0 || (p.at && Date.now() - p.at < 7 * 864e5), 'en los últimos 7 días', 'Nadie en los últimos 7 días.'],
+    inactivas: [p => p.idle, `tienen Premium y no entran (${MilaCore.PRESENCE_IDLE_DAYS}+ días)`, 'Todas las personas con Premium han entrado en los últimos días.'],
+    nunca: [p => p.never, 'nunca la abrieron', 'Todas la han abierto al menos una vez.']
+  };
+  const ONLINE_HINTS = {
+    inactivas: 'Pagan, están en prueba o tienen un código, pero llevan días sin abrir Mila.Desk: son las que más pueden cancelar. Escríbeles antes. Ojo: quien todavía tiene una versión anterior a la 25.55.0 sale aquí aunque la use.',
+    nunca: 'Se registraron pero no la han abierto desde que se guardan las visitas. Ojo: quien todavía tiene una versión anterior a la 25.55.0 sale aquí aunque la use.'
+  };
+  const agoText = at => { if (!at) return 'nunca'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 24 * 60 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
+  let people = [];
   function renderOnline() {
-    const p = MilaCore.presenceSummary(Array.isArray(presence) ? presence : []);
-    $('onlineBadge').hidden = !p.onlineCount; $('onlineBadge').textContent = p.onlineCount;
-    $('onlineStats').innerHTML = [['ahora', p.onlineCount, 'en línea ahora'], ['hoy', p.todayCount, 'usaron Mila.Desk hoy']]
-      .map(([key, n, label]) => `<button type="button" class="stat ${onlineView === key ? 'on' : ''}" data-online="${key}"><b>${n}</b><span>${label}</span></button>`).join('');
-    const list = onlineView === 'ahora' ? p.online : p.today, onlineIds = new Set(p.online.map(r => r.user_id));
-    const ago = r => { const m = Math.round((Date.now() - r.at) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : new Date(r.at).toLocaleTimeString('es-DO', { hour: 'numeric', minute: '2-digit' }); };
-    $('onlineList').innerHTML = list.length ? list.map(r => `<span class="${onlineIds.has(r.user_id) ? 'on' : ''}">${onlineIds.has(r.user_id) ? '🟢 ' : ''}${esc(r.username || 'Usuario sin nombre')}<small>${esc(ago(r))}${r.version ? ' · ' + esc(r.version) : ''}</small></span>`).join('')
-      : `<div class="empty">${onlineView === 'ahora' ? 'Nadie en línea en este momento.' : 'Nadie ha usado Mila.Desk hoy todavía.'}</div>`;
+    people = MilaCore.onlinePeople({ overview: Array.isArray(presence) ? presence : [], signups, subs: [...subStates.values()], mentors, links: amazonLinks });
+    const online = people.filter(p => p.online);
+    $('onlineBadge').hidden = !online.length; $('onlineBadge').textContent = online.length;
+    $('onlineCardCount').textContent = online.length;
+    $('onlineCardNames').textContent = online.length ? online.slice(0, 6).map(p => p.username || 'Sin usuario').join(', ') + (online.length > 6 ? ` y ${online.length - 6} más` : '') : 'Nadie en este momento';
+    $('onlineStats').innerHTML = Object.entries(ONLINE_VIEWS).map(([key, [fn, label]]) => `<button type="button" class="stat ${onlineView === key ? 'on' : ''}" data-online="${key}"><b>${people.filter(fn).length}</b><span>${esc(label)}</span></button>`).join('');
+    $('onlineViewHint').textContent = ONLINE_HINTS[onlineView] || '';
+    const q = $('onlineSearch').value.trim().toLowerCase(), plan = $('onlinePlan').value;
+    const list = people.filter(ONLINE_VIEWS[onlineView][0]).filter(p => (!plan || p.plan === plan) && (!q || String(p.username).toLowerCase().includes(q)));
+    $('onlineList').innerHTML = list.length ? list.slice(0, 300).map(p => `<div class="item person ${p.online ? 'on-now' : ''}" data-person="${esc(p.user_id)}" role="button" tabindex="0">
+        <div><b>${p.online ? '<span class="dot on"></span> ' : ''}${esc(p.username || 'Sin usuario')}</b> <span class="tag">${esc(MilaCore.PLAN_LABELS[p.plan])}</span>${p.mentor ? ` <span class="tag">de ${esc(p.mentor)}</span>` : ''}
+          <small>Última vez: ${esc(agoText(p.at))}${p.version ? ' · versión ' + esc(p.version) : ''}</small></div>
+        <div class="nums"><span><b>${p.visitsToday}</b> hoy</span><span><b>${p.visitsWeek}</b> semana</span><span><b>${p.visitsTotal}</b> total</span></div></div>`).join('')
+      : `<div class="empty">${esc(ONLINE_VIEWS[onlineView][2])}</div>`;
+  }
+  async function openPerson(id) {
+    const p = people.find(x => x.user_id === id); if (!p) return;
+    const box = $('onlineDetail');
+    box.hidden = false;
+    box.innerHTML = `<div class="od-box"><div class="empty">Cargando…</div></div>`;
+    let d = {};
+    try { d = await rpc('admin_presence_detail', { p_user: id }) || {}; }
+    catch (error) { box.innerHTML = `<div class="od-box"><div class="empty">${esc(error.message)}</div><button type="button" data-odclose>Cerrar</button></div>`; return; }
+    const days = Array.isArray(d.days) ? d.days : [], max = Math.max(1, ...days.map(x => Number(x.visits) || 0));
+    const mins = m => { m = Number(m) || 0; return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+    const latest = MilaCore.RELEASE_NOTES?.[0]?.version || '';
+    const old = latest && p.version && MilaCore.compareVersions(p.version, latest) < 0;
+    const sub = subStates.get(id), row = signups.find(r => r.user_id === id);
+    const until = sub?.access_until || row?.expires_at;
+    const shop = MilaCore.storefrontUrl(p.handle);
+    const sf = shop ? `<a class="btn primary" href="${esc(shop)}" target="_blank" rel="noopener" style="display:inline-block;padding:9px 13px;border-radius:9px;background:var(--o);color:#140a04;font-weight:800;text-decoration:none;font-size:12px">Ver su storefront ${icon('arrow-up-right')}</a>`
+      : id === me ? '<span class="hint">Tu cuenta de administradora no se liga a Amazon, a propósito: así puedes entrar con cualquier cuenta de Amazon.</span>'
+      : '<button type="button" disabled>Todavía no ha ligado Amazon</button>';
+    box.innerHTML = `<div class="od-box" role="dialog" aria-label="Ficha de ${esc(p.username || 'la persona')}">
+      <div class="head"><div><h2>${p.online ? '<span class="dot on"></span> ' : ''}${esc(p.username || 'Sin usuario')}</h2><div class="hint">${p.online ? 'En línea ahora' : 'Última vez: ' + esc(agoText(p.at))}</div></div><button type="button" data-odclose>${icon('x')} Cerrar</button></div>
+      <div class="stats">${[[d.visits_today, 'veces hoy'], [d.visits_week, 'veces en la semana'], [d.visits_total, 'veces en total'], [mins(d.minutes_today), 'de uso hoy'], [mins(d.minutes_week), 'de uso en la semana']].map(([n, t]) => `<div class="stat"><b>${esc(n ?? 0)}</b><span>${esc(t)}</span></div>`).join('')}</div>
+      <h3>Últimos 14 días</h3>
+      <div class="od-bars">${days.map(x => `<i class="${Number(x.visits) ? '' : 'zero'}" style="height:${Math.round((Number(x.visits) || 0) / max * 100)}%" title="${esc(x.day)}: ${Number(x.visits) || 0} ${Number(x.visits) === 1 ? 'vez' : 'veces'}, ${esc(mins(x.minutes))}"></i>`).join('')}</div>
+      <div class="od-days">${days.map(x => `<span>${esc(String(x.day).slice(8, 10))}</span>`).join('')}</div>
+      <div class="od-info">
+        <span>Plan</span><b>${esc(MilaCore.PLAN_LABELS[p.plan])}${until && p.plan !== 'gratis' ? ` · hasta ${esc(date(until))}` : ''}</b>
+        ${p.mentor ? `<span>La trajo</span><b>${esc(p.mentor)}</b>` : ''}
+        <span>Se registró</span><b>${esc(date(p.createdAt))}</b>
+        <span>Primera visita guardada</span><b>${esc(date(d.first_seen))}</b>
+        <span>Versión</span><b>${esc(d.version || p.version || '—')}${old ? ` <span class="tag warn">vieja: la nueva es ${esc(latest)}</span>` : ''}</b>
+        <span>Amazon</span><b>${esc(p.handle || (id === me ? 'no se liga (administradora)' : 'sin ligar'))}</b>
+      </div>
+      <div class="row" style="margin-top:14px">${sf}</div>
+    </div>`;
   }
   let signupView = 'hoy';
   function renderSignups() {
@@ -173,9 +230,9 @@
   // Who is using each code, from the access list (entitlements keep the code they were redeemed with).
   let codeUsers = new Map();
   const userLine = g => { const active = !g.expires_at || Date.parse(g.expires_at) > Date.now();
-    return `<div class="user ${active ? '' : 'off'}">👤 ${esc(g.username || 'Usuario sin nombre')} · ${esc(withMentor(MilaCore.describeAccess({ active, plan: g.plan, expires_at: g.expires_at }), g))}`
+    return `<div class="user ${active ? '' : 'off'}">${icon('user')} ${esc(g.username || 'Usuario sin nombre')} · ${esc(withMentor(MilaCore.describeAccess({ active, plan: g.plan, expires_at: g.expires_at }), g))}`
       + ` <button type="button" class="danger" data-revoke="${esc(g.user_id)}" data-name="${esc(g.username || 'este usuario')}">Quitar acceso</button></div>`; };
-  const codeItem = c => `<div class="item"><div class="${c.active ? '' : 'off'}"><b>${esc(c.code)}</b><small>${esc(c.label || 'Sin nombre')} · ${Number(c.uses) || 0} de ${Number(c.max_uses) || 0} usos · ${daysText(c.access_days)}${c.offer === 'mila' ? ' · 🌐 para redes' : ''}${c.sent_at && !Number(c.uses) ? ` · 📤 enviado el ${esc(new Date(c.sent_at).toLocaleDateString('es-DO'))}` : ''}${c.redeem_until ? ` · canjear antes del ${esc(new Date(c.redeem_until).toLocaleDateString('es-DO'))}` : ''}${c.active ? '' : ' · desactivado'}</small>${(codeUsers.get(c.code) || []).map(userLine).join('')}${Number(c.uses) && !codeUsers.has(c.code) ? `<small>${esc(usedCodeNote(c.code))}</small>` : ''}</div>`
+  const codeItem = c => `<div class="item"><div class="${c.active ? '' : 'off'}"><b>${esc(c.code)}</b><small>${esc(c.label || 'Sin nombre')} · ${Number(c.uses) || 0} de ${Number(c.max_uses) || 0} usos · ${daysText(c.access_days)}${c.offer === 'mila' ? ` · ${icon('globe')} para redes` : ''}${c.sent_at && !Number(c.uses) ? ` · ${icon('send')} enviado el ${esc(new Date(c.sent_at).toLocaleDateString('es-DO'))}` : ''}${c.redeem_until ? ` · canjear antes del ${esc(new Date(c.redeem_until).toLocaleDateString('es-DO'))}` : ''}${c.active ? '' : ' · desactivado'}</small>${(codeUsers.get(c.code) || []).map(userLine).join('')}${Number(c.uses) && !codeUsers.has(c.code) ? `<small>${esc(usedCodeNote(c.code))}</small>` : ''}</div>`
     + `<div class="actions"><button type="button" data-copy="${esc(c.code)}">Copiar</button><button type="button" data-code="${esc(c.code)}" data-active="${c.active ? '0' : '1'}">${c.active ? 'Desactivar' : 'Activar'}</button>`
     + `${Number(c.uses) ? '' : `<button type="button" class="danger" data-delete="${esc(c.code)}">Eliminar</button>`}</div></div>`;
   async function loadAccess() {
@@ -183,7 +240,7 @@
       const [codes, list] = await Promise.all([rpc('admin_list_beta_codes'), rpc('admin_list_access'), mentors.size ? null : loadMentors()]);
       allCodes = Array.isArray(codes) ? codes : [];
       grants = Array.isArray(list) ? list : [];
-      if (billing) renderEarnings(); // the 🔮 «si todas pagan» box counts the code trials
+      if (billing) renderEarnings(); // the «si todas pagan» box counts the code trials
       codeUsers = new Map();
       for (const g of Array.isArray(grants) ? grants : []) if (g.source === 'codigo_beta' && g.beta_code) codeUsers.set(g.beta_code, [...(codeUsers.get(g.beta_code) || []), g]);
       renderCodeList();
@@ -319,7 +376,7 @@
   // codes, her students by state, the alliance dates and reminders, and «add codes» with
   // the same name, days and deadline as the list she already has.
   let allCodes = [], mentorRows = [], mentorStudents = [], mentorPayments = [], mentorPayouts = [];
-  const STATE_LABELS = { pagando: 'Pagando', pago_fallido: '⚠️ Pago fallido', gratis: 'Gratis (mes o prueba)', sin_pagar: 'Terminó el mes sin pagar', sin_tarjeta: 'Falta la tarjeta', cancelo: 'Canceló', otro_acceso: 'Regalo tuyo' };
+  const STATE_LABELS = { pagando: 'Pagando', pago_fallido: 'Pago fallido', gratis: 'Gratis (mes o prueba)', sin_pagar: 'Terminó el mes sin pagar', sin_tarjeta: 'Falta la tarjeta', cancelo: 'Canceló', otro_acceso: 'Regalo tuyo' };
   const STATE_TAGS = { pagando: 'ok', pago_fallido: 'warn', gratis: '', sin_pagar: 'warn', sin_tarjeta: '', cancelo: 'warn', otro_acceso: '' };
   // One row per person (someone who redeemed two codes counted once), with every code they used.
   function uniqueStudents(rows) {
@@ -343,7 +400,7 @@
   const mentorFilter = new Map();
   // The 3-month raffle code of the proposal: one use, 90 days, 60 days to redeem; kept in
   // its own group «Premio · <mentor>» so it never counts as her student nor gets the discount.
-  const PRIZE_PREFIX = 'Premio · '; // old prize codes stay out of the lists; prizes now go by the «🎁 Dar premio de 1 mes» button
+  const PRIZE_PREFIX = 'Premio · '; // old prize codes stay out of the lists; prizes now go by the «Dar premio de 1 mes» button
   let currentMentor = ''; // the mentor open inside this same page ('' = the list)
   let checkoutCodes = []; // mentors' codes typed at Paddle checkout (admin_list_checkout_codes)
   // Code typed at checkout (owner's decision, 2026-11-21): the discount itself is made in
@@ -382,8 +439,8 @@
   }
   const mentorAccount = name => mentorAccounts.find(a => a.name.toLowerCase() === name.toLowerCase()) || null;
   // Influencer gets a phone and a type tag next to the name (owner's request, 2026-11-23).
-  const partnerBadge = kind => kind === 'mila' ? { icon: '🎁', tag: ' <span class="tag">Regalo de Mila.Desk</span>' } : kind === 'influencer' ? { icon: '📱', tag: ' <span class="tag">Influencer</span>' } : { icon: '🎓', tag: ' <span class="tag">Mentora</span>' };
-  const mentorTag = userId => { const a = mentorAccounts.find(x => x.user_id === userId); return a ? ` <span class="tag ok">🎓 Mentora ${esc(a.name)}</span>` : ''; };
+  const partnerBadge = kind => kind === 'mila' ? { icon: icon('gift'), tag: ' <span class="tag">Regalo de Mila.Desk</span>' } : kind === 'influencer' ? { icon: icon('smartphone'), tag: ' <span class="tag">Influencer</span>' } : { icon: icon('graduation-cap'), tag: ' <span class="tag">Mentora</span>' };
+  const mentorTag = userId => { const a = mentorAccounts.find(x => x.user_id === userId); return a ? ` <span class="tag ok">${icon('graduation-cap')} Mentora ${esc(a.name)}</span>` : ''; };
   const LINK_ERRORS = { not_found: 'No hay ninguna cuenta con ese correo o usuario.', ambiguous: 'Ese dato coincide con más de una cuenta: usa el correo.', no_name: 'Falta el nombre de la mentora.' };
   function accountHtml(name) {
     const a = mentorAccount(name);
@@ -394,7 +451,7 @@
     const m = mentorRows.find(x => x.name.toLowerCase() === name.toLowerCase());
     const yearEnd = (m?.kind || 'mentora') === 'mentora' ? MilaCore.mentorFreeYearEnd(m?.started_at) : null;
     return `<h3>Su cuenta de Mila.Desk</h3>${yearEnd ? `<div class="hint">Su año de Premium gratis por la alianza va hasta el ${esc(yearEnd.split('-').reverse().join('/'))}.${active && !a.expires_at ? ' Ahora tiene Premium sin fecha de fin: si quieres ajustarlo, usa «Cambiar fecha».' : ''}</div>` : ''}
-      <div class="item"><div><b>👤 ${esc(a.username || 'Sin usuario')}</b><small>${esc(a.email || '')} · ${esc(active ? MilaCore.describeAccess({ active, plan: a.plan, expires_at: a.expires_at }) : 'Sin acceso')}</small></div>
+      <div class="item"><div><b>${icon('user')} ${esc(a.username || 'Sin usuario')}</b><small>${esc(a.email || '')} · ${esc(active ? MilaCore.describeAccess({ active, plan: a.plan, expires_at: a.expires_at }) : 'Sin acceso')}</small></div>
         <div class="actions"><button type="button" data-munlink="${esc(name)}">Desvincular</button></div></div>
       <div class="row" style="margin-top:8px"><label class="hint">Premium hasta <input type="date" data-muntil value="${esc(yearEnd || '')}"></label><button type="button" class="primary" data-mgrant="${esc(name)}">${active ? 'Cambiar fecha' : 'Dar Premium'}</button>
         ${active ? `<button type="button" class="danger" data-mrevoke="${esc(name)}">Quitar acceso</button>` : ''}<span class="hint">Sin fecha = sin fecha de fin.</span></div>`;
@@ -422,8 +479,8 @@
           students: uniqueStudents(mentorStudents.filter(s => String(s.mentor || '').toLowerCase() === key)), mentor: mentorRows.find(m => m.name.toLowerCase() === key) || null, now, kind: mentorRows.find(m => m.name.toLowerCase() === key)?.kind, firstPaidAt: firstPaidOf(key) });
         const warn = sum.alerts.filter(a => a.kind === 'warn').length;
         const acc = mentorAccount(name), badge = partnerBadge(mentorRows.find(m => m.name.toLowerCase() === key)?.kind);
-        return `<div class="item"><div><b>${badge.icon} ${esc(name)}</b>${badge.tag}<small>${acc ? `👤 ${esc(acc.username || acc.email || '')} · ` : '👤 sin cuenta vinculada · '}${sum.count.pagando} pagando · ${sum.count.gratis} en periodo gratis · ${sum.used} de ${sum.codes} códigos usados${warn ? ` · ⚠️ ${warn} ${warn === 1 ? 'aviso' : 'avisos'}` : ''}</small></div>`
-          + `<div class="actions"><button type="button" class="primary" data-mopen="${esc(name)}">Abrir →</button></div></div>`;
+        return `<div class="item"><div><b>${badge.icon} ${esc(name)}</b>${badge.tag}<small>${acc ? `${icon('user')} ${esc(acc.username || acc.email || '')} · ` : `${icon('user')} sin cuenta vinculada · `}${sum.count.pagando} pagando · ${sum.count.gratis} en periodo gratis · ${sum.used} de ${sum.codes} códigos usados${warn ? ` · ${icon('triangle-alert')} ${warn} ${warn === 1 ? 'aviso' : 'avisos'}` : ''}</small></div>`
+          + `<div class="actions"><button type="button" class="primary" data-mopen="${esc(name)}">Abrir ${icon('arrow-right')}</button></div></div>`;
       }).join('');
       return;
     }
@@ -439,7 +496,7 @@
       const chip = (state, n) => `<button type="button" class="${filter === state ? 'primary' : ''}" data-mfilter="${esc(state)}" data-mentor="${esc(name)}">${esc(state ? STATE_LABELS[state] : 'Todos')} · ${n}</button>`;
       const detail = s => {
         const st = MilaCore.mentorStudentState(s, now);
-        if (st === 'gratis' && s.sub_status === 'on_trial') return s.sub_access_until ? `prueba con tarjeta hasta el ${new Date(s.sub_access_until).toLocaleDateString('es-DO')}` : 'prueba con tarjeta'; // 14, 20 or 30 days by offer
+        if (st === 'gratis' && s.sub_status === 'on_trial') return s.sub_access_until ? `prueba con tarjeta hasta el ${new Date(s.sub_access_until).toLocaleDateString('es-DO')}` : 'prueba con tarjeta'; // 7, 10, 14 or 15 days by offer (14, 20 or 30 before December 2026)
         if (st === 'gratis') return s.plan_expires_at ? `hasta el ${new Date(s.plan_expires_at).toLocaleDateString('es-DO')}` : '';
         if (st === 'pagando') return s.sub_since ? `desde el ${new Date(s.sub_since).toLocaleDateString('es-DO')}` : '';
         if (st === 'pago_fallido') return 'Paddle no pudo cobrar y lo sigue intentando; si cobra, pasa a Pagando sola';
@@ -447,7 +504,7 @@
         if (st === 'otro_acceso') return s.plan_expires_at ? `hasta el ${new Date(s.plan_expires_at).toLocaleDateString('es-DO')}` : 'sin fecha de fin; no cuenta como alumno';
         return s.plan_expires_at ? `el mes terminó el ${new Date(s.plan_expires_at).toLocaleDateString('es-DO')}` : '';
       };
-      return `<div class="mentor" data-mentor-card="${esc(name)}"><div class="row" style="align-items:center"><button type="button" data-mback>← Volver a afiliadas</button><h3 style="margin:0;font-size:18px;text-transform:none;letter-spacing:0;color:var(--w)">${partnerBadge(mentor?.kind).icon} ${esc(name)}${partnerBadge(mentor?.kind).tag}${mentor?.active === false ? ' <span class="tag warn">terminada</span>' : ''}</h3>${mentor?.kind === 'mila' ? '' : `<button type="button" class="primary" data-mview="${esc(mentor?.name || name)}" style="margin-left:auto">👁 Ver su panel como ella lo ve</button>`}</div>
+      return `<div class="mentor" data-mentor-card="${esc(name)}"><div class="row" style="align-items:center"><button type="button" data-mback>${icon('arrow-left')} Volver a afiliadas</button><h3 style="margin:0;font-size:18px;text-transform:none;letter-spacing:0;color:var(--w)">${partnerBadge(mentor?.kind).icon} ${esc(name)}${partnerBadge(mentor?.kind).tag}${mentor?.active === false ? ' <span class="tag warn">terminada</span>' : ''}</h3>${mentor?.kind === 'mila' ? '' : `<button type="button" class="primary" data-mview="${esc(mentor?.name || name)}" style="margin-left:auto">${icon('eye')} Ver su panel como ella lo ve</button>`}</div>
         ${sum.alerts.map(a => `<div class="alert ${esc(a.kind)}">${esc(a.text)}</div>`).join('')}
         <div class="stats">${[[sum.count.pagando, 'pagando'], ...(sum.count.pago_fallido ? [[sum.count.pago_fallido, 'con pago fallido']] : []), [sum.count.gratis, 'en periodo gratis'], [sum.count.sin_pagar, 'terminaron sin pagar'], [sum.count.sin_tarjeta, 'falta la tarjeta'], [sum.count.cancelo, 'cancelaron'], [sum.free, 'códigos libres']].map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('')}</div>
         <div class="grid2">
@@ -462,7 +519,7 @@
           </div>
           <div>
             <h3>Agregar códigos</h3>
-            <div class="row"><label class="hint">Cantidad <input type="number" data-mcount min="1" max="300" value="10" style="width:76px"></label><label class="hint">Días gratis <input type="number" data-mdays min="1" max="3650" value="${mentor?.kind === 'influencer' || mentor?.kind === 'mila' ? 20 : 30}" style="width:76px"></label>${mentor?.kind === 'mentora' || !mentor?.kind ? '<label class="hint" title="Para gente de sus redes, fuera de su curso: 20 días gratis con tarjeta, el primer mes 15 USD y después 20. Cuentan igual para sus alumnos y comisiones."><input type="checkbox" data-msocial> Para redes</label>' : ''}<button type="button" class="primary" data-madd="${esc(name)}">＋ Agregar a la lista</button></div>
+            <div class="row"><label class="hint">Cantidad <input type="number" data-mcount min="1" max="300" value="10" style="width:76px"></label><label class="hint">Días gratis <input type="number" data-mdays min="1" max="3650" value="${mentor?.kind === 'influencer' ? 10 : mentor?.kind === 'mila' ? 15 : 14}" style="width:76px"></label>${mentor?.kind === 'mentora' || !mentor?.kind ? '<label class="hint" title="Para gente de sus redes, fuera de su curso: 10 días gratis con tarjeta, el primer mes 17 USD y después 20. Cuentan igual para sus alumnos y comisiones."><input type="checkbox" data-msocial> Para redes</label>' : ''}<button type="button" class="primary" data-madd="${esc(name)}">＋ Agregar a la lista</button></div>
             <div class="hint">Se guardan en su lista «${esc(name)}» (el nombre no va dentro del código)${last.redeem_until && Date.parse(last.redeem_until) > Date.now() ? `, canjear antes del ${esc(new Date(last.redeem_until).toLocaleDateString('es-DO'))}` : ''}. Quien canjea tiene esos días gratis; después le sale ${mentor?.kind === 'mila' ? 'el precio de regalo (15 USD el primer mes, luego 20; el anual, 30 USD menos el primer año)' : mentor?.kind === 'influencer' ? 'el precio de influencer (17 USD el primer mes, luego 20)' : 'el precio de mentoría (15 USD los 2 primeros meses, luego 20); con «Para redes», el precio de regalo (15 USD solo el primer mes, luego 20)'}.</div>
             <textarea data-mmade rows="4" readonly hidden style="width:100%;margin-top:8px"></textarea>
           </div>
@@ -472,17 +529,17 @@
         ${mentor?.kind === 'mila' ? '' : commissionHtml(name)}
         <h3>Alumnos</h3>
         <div class="row">${chip('', students.length)}${['pagando', 'pago_fallido', 'gratis', 'sin_tarjeta', 'sin_pagar', 'cancelo', 'otro_acceso'].filter(st => !['otro_acceso', 'sin_tarjeta', 'pago_fallido'].includes(st) || sum.count[st]).map(st => chip(st, sum.count[st])).join('')}</div>
-        <div class="tablewrap"><table><thead><tr><th>Usuario</th><th>Correo</th><th title="🌐 = código para redes">Código</th><th>Canjeó</th><th>Estado</th></tr></thead><tbody>${shown.length ? shown.map(s => {
+        <div class="tablewrap"><table><thead><tr><th>Usuario</th><th>Correo</th><th title="El globo marca los códigos para redes">Código</th><th>Canjeó</th><th>Estado</th></tr></thead><tbody>${shown.length ? shown.map(s => {
           const st = MilaCore.mentorStudentState(s, now);
-          const prize = st === 'pagando' && mentor?.kind !== 'mila' ? ` <button type="button" class="small" data-sprize="${esc(s.user_id)}" data-who="${esc(s.username || s.email || '')}">🎁 Dar premio de 1 mes</button>` : '';
-          return `<tr><td><b>${esc(s.username || 'Sin usuario')}</b></td><td class="small">${esc(s.email || '')}</td><td class="small">${s.codes.map(c => esc(c) + (socialCodes.has(c) ? ' 🌐' : '')).join(', ')}</td><td class="small">${esc(date(s.redeemed_at))}</td><td><span class="tag ${STATE_TAGS[st]}">${esc(STATE_LABELS[st])}</span> <span class="small">${esc(detail(s))}</span>${prize}</td></tr>`;
+          const prize = st === 'pagando' && mentor?.kind !== 'mila' ? ` <button type="button" class="small" data-sprize="${esc(s.user_id)}" data-who="${esc(s.username || s.email || '')}">${icon('gift')} Dar premio de 1 mes</button>` : '';
+          return `<tr><td><b>${esc(s.username || 'Sin usuario')}</b></td><td class="small">${esc(s.email || '')}</td><td class="small">${s.codes.map(c => esc(c) + (socialCodes.has(c) ? ' ' + icon('globe') : '')).join(', ')}</td><td class="small">${esc(date(s.redeemed_at))}</td><td><span class="tag ${STATE_TAGS[st]}">${esc(STATE_LABELS[st])}</span> <span class="small">${esc(detail(s))}</span>${prize}</td></tr>`;
         }).join('') : '<tr><td colspan="5" class="empty">Nadie en este grupo.</td></tr>'}</tbody></table></div>
         ${(() => { // «Para redes» codes get their own list and PDF (owner, 2026-11-24)
           const social = codes.filter(c => c.offer === 'mila'), course = codes.filter(c => c.offer !== 'mila');
           const free = list => list.filter(c => c.active && Number(c.uses) < Number(c.max_uses || 1)).length;
-          const block = (list, offer, title) => `${title ? `<h3 style="margin-top:14px">${title}</h3>` : ''}<div class="row" style="margin-top:10px"><button type="button" data-mpdf="${esc(name)}" data-moffer="${offer}">📄 PDF ${offer === 'redes' ? 'de los códigos para redes' : social.length ? 'de los códigos del curso' : 'con todos sus códigos'}</button><span class="hint">Siempre al día: incluye los que agregues. Los ya usados salen tachados.</span></div>
+          const block = (list, offer, title) => `${title ? `<h3 style="margin-top:14px">${title}</h3>` : ''}<div class="row" style="margin-top:10px"><button type="button" data-mpdf="${esc(name)}" data-moffer="${offer}">${icon('file-text')} PDF ${offer === 'redes' ? 'de los códigos para redes' : social.length ? 'de los códigos del curso' : 'con todos sus códigos'}</button><span class="hint">Siempre al día: incluye los que agregues. Los ya usados salen tachados.</span></div>
             <details class="group" style="margin-top:8px"><summary>${offer === 'redes' ? 'Códigos para redes' : social.length ? 'Códigos del curso' : 'Sus códigos'}<small>${list.length} en total · ${free(list)} libres</small></summary><div class="list">${list.map(codeItem).join('')}</div></details>`;
-          return social.length ? block(course, 'curso', '🎓 Códigos para su curso') + block(social, 'redes', '🌐 Códigos para redes (20 días, primer mes 15 USD)')
+          return social.length ? block(course, 'curso', `${icon('graduation-cap')} Códigos para su curso`) + block(social, 'redes', icon('globe') + ' Códigos para redes (10 días, primer mes 17 USD)')
             : block(course, 'curso', '');
         })()}
       </div>`;
@@ -498,13 +555,19 @@
       renderEarnings();
     } catch (error) { $('earnings').innerHTML = `<div class="empty">${esc(error.status === 404 ? 'Falta aplicar en la base de datos la función de ganancias.' : error.message)}</div>`; }
   }
-  function showEarnings(on) {
-    if (on && currentMentor) showMentor('');
-    $('app').classList.toggle('earnings-view', on);
-    $('ganancias').hidden = !on;
-    $('earningsOpen').classList.toggle('on', on);
-    document.querySelector('main').classList.toggle('wide', on);
-    if (on) { renderEarnings(); window.scrollTo({ top: 0 }); }
+  // One section at a time, chosen in the menu on the left (owner's request 2026-11-29); Ganancias first.
+  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'sugerencias'];
+  let currentSection = '';
+  function showSection(id) {
+    if (!SECTIONS.includes(id)) id = 'ganancias';
+    if (currentMentor && id !== 'mentoras') showMentor('');
+    currentSection = id;
+    for (const s of SECTIONS) $(s).classList.toggle('on', s === id);
+    document.querySelectorAll('#sectionsNav [data-sec]').forEach(a => { if (a.dataset.sec === id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    document.querySelector('main').classList.toggle('wide', id === 'ganancias');
+    if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+    if (id === 'ganancias') renderEarnings();
+    window.scrollTo({ top: 0 });
   }
   // [from, to) in UTC months, as 'YYYY-MM' (null = open).
   function earningsRange(period) {
@@ -519,7 +582,7 @@
   }
   const inRange = (month, [from, to]) => (!from || month >= from) && (!to || month < to);
   function renderEarnings() {
-    if (!billing || $('ganancias').hidden) return;
+    if (!billing || currentSection !== 'ganancias') return;
     const range = earningsRange(earningsPeriod);
     const sameSource = s => earningsSource === null || (earningsSource === '' ? !mentorRows.some(m => m.name.toLowerCase() === String(s || '').toLowerCase()) : String(s || '').toLowerCase() === earningsSource.toLowerCase());
     const all = billing.payments || [];
@@ -530,7 +593,7 @@
     for (const m of mentorRows) {
       if (m.kind === 'mila' || (earningsSource !== null && m.name.toLowerCase() !== String(earningsSource).toLowerCase())) continue;
       const key = m.name.toLowerCase(), payouts = mentorPayouts.filter(p => String(p.mentor || '').toLowerCase() === key);
-      const c = MilaCore.mentorCommissions({ payments: mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key), payouts, now: Date.now(), kind: m.kind });
+      const c = MilaCore.mentorCommissions({ payments: mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key), payouts, now: Date.now(), kind: m.kind, name: m.name });
       commissions.earnedCents += c.months.filter(x => inRange(x.month, range)).reduce((a, x) => a + x.commissionCents, 0);
       commissions.paidCents += payouts.filter(p => inRange(String(p.paid_at || '').slice(0, 7), range)).reduce((a, p) => a + Number(p.amount_cents || 0), 0);
       commissions.owedCents += c.owedCents;
@@ -545,7 +608,7 @@
     const t = e.totals, sub = e.subscriptions;
     const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
     const monthName = (m, long) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: long ? 'long' : 'short', year: 'numeric' });
-    const sourceName = s => s.source ? `${partnerBadge(s.kind).icon} ${s.source}` : '🌐 Público (sin código de socia)';
+    const sourceName = s => s.source ? `${partnerBadge(s.kind).icon} ${esc(s.source)}` : `${icon('globe')} Público (sin código de socia)`;
     for (const b of $('earningsPeriods').querySelectorAll('button')) b.classList.toggle('on', b.dataset.period === earningsPeriod);
     // The chart: the last 12 months with charges, or at least the current one.
     const nowKey = new Date().toISOString().slice(0, 7);
@@ -555,14 +618,14 @@
     const filterLabel = [earningsPeriod.startsWith('m:') ? `<b>${esc(monthName(earningsPeriod.slice(2), true))}</b>` : '',
       earningsSource !== null ? `<b>${esc(earningsSource ? earningsSource : 'Público')}</b>` : ''].filter(Boolean);
     $('earnings').innerHTML = `
-      ${filterLabel.length ? `<div class="eg-filter">Viendo solo ${filterLabel.join(' · ')} <button type="button" data-eclear>✕ Quitar filtro</button></div>` : ''}
+      ${filterLabel.length ? `<div class="eg-filter">Viendo solo ${filterLabel.join(' · ')} <button type="button" data-eclear>${icon('x')} Quitar filtro</button></div>` : ''}
       <div class="eg-kpis">
         <div class="eg-kpi"><span>Cobrado</span><b>${esc(usd(t.grossCents))}</b><small>${t.charges} ${t.charges === 1 ? 'cobro' : 'cobros'}${t.refunds ? ` · ${t.refunds} ${t.refunds === 1 ? 'reembolso' : 'reembolsos'}` : ''}</small></div>
         <div class="eg-kpi"><span>Te llega de Paddle</span><b>${esc(usd(t.keepCents))}</b><small>después de impuestos, Paddle y reembolsos</small></div>
         <div class="eg-kpi hero"><span>Tu ganancia real</span><b>${esc(usd(t.realCents))}</b><small>${pct(t.realCents, t.grossCents)} % de lo cobrado, ya sin comisiones</small></div>
         <div class="eg-kpi"><span>Les debes a tus socias</span><b>${esc(usd(t.commissionOwedCents))}</b><small>${esc(usd(t.commissionCents))} ganadas en el período · ${esc(usd(t.commissionPaidCents))} pagadas</small></div>
       </div>
-      ${waitCents > 0 ? `<div class="eg-wait">⏳ <span><b>En espera: ${esc(usd(waitCents))}</b> de comisiones que contarán en los próximos 30 días (${waiting.length} ${waiting.length === 1 ? 'cobro' : 'cobros'}; el primero cuenta el ${esc(new Date(nextRelease).toLocaleDateString('es-DO'))}). Todavía no se las debes: si hay un reembolso antes, no cuentan.</span></div>` : ''}
+      ${waitCents > 0 ? `<div class="eg-wait">${icon('hourglass')} <span><b>En espera: ${esc(usd(waitCents))}</b> de comisiones que contarán en los próximos 30 días (${waiting.length} ${waiting.length === 1 ? 'cobro' : 'cobros'}; el primero cuenta el ${esc(new Date(nextRelease).toLocaleDateString('es-DO'))}). Todavía no se las debes: si hay un reembolso antes, no cuentan.</span></div>` : ''}
       <div class="eg-card"><h3>Adónde va cada dólar cobrado</h3>
         <div class="eg-stack" id="egStack">${t.grossCents > 0 ? parts.filter(p => p[1] > 0).map(([n, v, c], i) => `<i data-part="${i}" style="flex:${v};background:${c}" title="${esc(n)}: ${esc(usd(v))}"></i>`).join('') : ''}</div>
         <div class="eg-legend">${parts.map(([n, v, c], i) => `<div data-part="${i}" style="--c:${c}"><span>${esc(n)}</span><b>${esc(usd(v))}</b><small class="hint" style="margin:0">${pct(v, t.grossCents)} %</small></div>`).join('')}</div>
@@ -574,7 +637,7 @@
       </div>
       <div class="eg-grid">
         <div class="eg-card"><h3>De dónde viene el dinero</h3>
-          ${bySource.length ? `<div class="eg-src">${bySource.map(s => { const total = bySource.reduce((a, x) => a + x.grossCents, 0); return `<button type="button" data-esource="${esc(s.source)}" class="${earningsSource !== null && earningsSource.toLowerCase() === s.source.toLowerCase() ? 'on' : ''}"><span>${esc(sourceName(s))}</span><b>${esc(usd(s.grossCents))}</b><small>${s.people} ${s.people === 1 ? 'persona pagó' : 'personas pagaron'} · te llega ${esc(usd(s.keepCents))}</small><small>${pct(s.grossCents, total)} %</small><span class="bar"><i style="width:${pct(s.grossCents, total)}%"></i></span></button>`; }).join('')}</div><div class="hint">Toca un origen para ver solo sus números.</div>` : '<div class="empty">Todavía no hay cobros en este período.</div>'}
+          ${bySource.length ? `<div class="eg-src">${bySource.map(s => { const total = bySource.reduce((a, x) => a + x.grossCents, 0); return `<button type="button" data-esource="${esc(s.source)}" class="${earningsSource !== null && earningsSource.toLowerCase() === s.source.toLowerCase() ? 'on' : ''}"><span>${sourceName(s)}</span><b>${esc(usd(s.grossCents))}</b><small>${s.people} ${s.people === 1 ? 'persona pagó' : 'personas pagaron'} · te llega ${esc(usd(s.keepCents))}</small><small>${pct(s.grossCents, total)} %</small><span class="bar"><i style="width:${pct(s.grossCents, total)}%"></i></span></button>`; }).join('')}</div><div class="hint">Toca un origen para ver solo sus números.</div>` : '<div class="empty">Todavía no hay cobros en este período.</div>'}
         </div>
         <div class="eg-card"><h3>Suscripciones ahora</h3>
           <div class="eg-subs">
@@ -617,13 +680,19 @@
     const key = name.toLowerCase();
     const payouts = mentorPayouts.filter(p => String(p.mentor || '').toLowerCase() === key);
     const kind = mentorRows.find(m => m.name.toLowerCase() === key)?.kind || 'mentora';
-    const c = MilaCore.mentorCommissions({ payments: mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key), payouts, now: Date.now(), kind });
+    const own = mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key);
+    const c = MilaCore.mentorCommissions({ payments: own, payouts, now: Date.now(), kind, name });
+    const until = MilaCore.tieredUntil(name, own);
+    const until6 = Number.isFinite(until) && until > 0 ? new Date(until).toLocaleDateString('es-DO') : '';
+    const monthlyRule = !until || until <= Date.now()
+      ? 'Plan mensual: 25 % fijo, sin importar cuántos alumnos paguen.'
+      : `Plan mensual: 1–25 alumnos pagando en el mes: 25 %; 26–50: 30 %; 51–99: 35 %; 100 o más: 40 %, ${until6 ? `hasta el ${until6}` : 'durante 6 meses desde su primer cobro'}; después, 25 % fijo.`;
     const monthName = m => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric' });
     return `<h3>Comisiones</h3>
       <div class="stats">${[[usd(c.owedCents), 'por pagarle'], [usd(c.earnedCents), 'ganado en total'], [usd(c.paidCents), 'ya pagado'], [usd(c.pendingCents), `en espera (${c.pendingCount} ${c.pendingCount === 1 ? 'cobro' : 'cobros'} de menos de 30 días)`]].map(([n, t]) => `<div class="stat"><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join('')}</div>
-      <div class="hint">Sobre lo que te queda a ti de cada cobro (después del impuesto y la comisión de Paddle), menos reembolsos. Un cobro cuenta a los 30 días. ${kind === 'influencer' ? 'Influencer: una sola vez por persona, en su primer cobro: 5 USD si es mensual, 15 USD si es anual.' : 'Plan mensual: 1–25 alumnos pagando en el mes: 25 %; 26–50: 30 %; 51–99: 35 %; 100 o más: 40 %. Plan anual: 25 USD fijos por cada año pagado (no cuenta para el porcentaje).'} Con menos de 25 USD por pagar, se acumula.</div>
+      <div class="hint">Sobre lo que te queda a ti de cada cobro (después del impuesto y la comisión de Paddle), menos reembolsos. Un cobro cuenta a los 30 días. ${kind === 'influencer' ? 'Influencer: una sola vez por persona, en su primer cobro: 5 USD si es mensual, 15 USD si es anual.' : `${monthlyRule} Plan anual: 25 USD fijos por cada año pagado (no cuenta para el porcentaje).`} Con menos de 25 USD por pagar, se acumula.</div>
       ${c.months.length ? `<div class="tablewrap"><table><thead><tr><th>Mes del cobro</th><th>Mensuales</th><th>Neto tuyo</th><th>%</th><th>Fijos (anual o influencer)</th><th>Comisión</th></tr></thead><tbody>${c.months.slice().reverse().map(m => `<tr><td>${esc(monthName(m.month))}</td><td>${m.students}</td><td>${esc(usd(m.netCents))}</td><td>${m.students ? Math.round(m.rate * 100) + ' %' : '—'}</td><td>${m.fixedCount ? `${m.fixedCount} · ${esc(usd(m.fixedCents))}` : '—'}</td><td><b>${esc(usd(m.commissionCents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="hint">Todavía no hay cobros con 30 días. Los pagos se guardan desde el 16 de noviembre de 2026.</div>'}
-      <div class="row" style="margin-top:8px"><button type="button" class="${c.canPay ? 'primary' : ''}" data-mpayout="${esc(name)}" data-owed="${c.owedCents}">💵 Registrar un pago a ${esc(name)}</button>${c.canPay ? '' : c.owedCents > 0 ? '<span class="hint">Todavía no llega a 25 USD: se acumula para el próximo mes.</span>' : ''}</div>
+      <div class="row" style="margin-top:8px"><button type="button" class="${c.canPay ? 'primary' : ''}" data-mpayout="${esc(name)}" data-owed="${c.owedCents}">${icon('banknote')} Registrar un pago a ${esc(name)}</button>${c.canPay ? '' : c.owedCents > 0 ? '<span class="hint">Todavía no llega a 25 USD: se acumula para el próximo mes.</span>' : ''}</div>
       ${payouts.length ? `<div class="list" style="margin-top:8px">${payouts.map(p => `<div class="item"><div><b>${esc(usd(p.amount_cents))}</b><small>pagado el ${esc(new Date(`${p.paid_at}T12:00:00`).toLocaleDateString('es-DO'))}${p.note ? ` · ${esc(p.note)}` : ''}</small></div></div>`).join('')}</div>` : ''}`;
   }
   // Opening a mentor shows only her panel, like another screen of this page; «Volver» or any
@@ -736,7 +805,7 @@
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || `No se pudo dar el premio (${response.status}).`);
         msg.textContent = `Premio aplicado a ${b.dataset.who}. Su próximo cobro${data.next_billed_at ? ` (${date(data.next_billed_at)})` : ''} será de 0 USD.`;
-        b.textContent = '✓ Premio dado';
+        b.innerHTML = `${icon('check')} Premio dado`;
         return;
       } catch (error) { msg.textContent = error.message; }
       b.disabled = false;
@@ -759,9 +828,9 @@
       const codes = allCodes.filter(c => String(c.label || '').trim().toLowerCase() === name.toLowerCase());
       const last = codes.slice().sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))[0] || {};
       const days = Math.floor(Number(card.querySelector('[data-mdays]').value) || 0), social = !!card.querySelector('[data-msocial]')?.checked;
-      if (days < 1 || days > 3650) { msg.textContent = 'Escribe los días gratis (por ejemplo, 30).'; return; }
+      if (days < 1 || days > 3650) { msg.textContent = 'Escribe los días gratis (por ejemplo, 14).'; return; }
       const redeemUntil = last.redeem_until && Date.parse(last.redeem_until) > Date.now() ? last.redeem_until : null;
-      if (!confirm(`¿Crear ${count} códigos más para ${name} (${days} días${social ? ', para redes: primer mes 15 USD' : ''})?`)) return;
+      if (!confirm(`¿Crear ${count} códigos más para ${name} (${days} días${social ? ', para redes: primer mes 17 USD' : ''})?`)) return;
       b.disabled = true;
       const made = await makeCodes({ count, label: codes[0]?.label || name, days, redeemUntil, msg });
       let marked = 0;
@@ -820,7 +889,7 @@
         const proof = url ? `<img src="${esc(url)}" alt="Prueba de ${esc(row.brand_name)}">` : `<div class="hint">${row.proof_image_path ? 'No se pudo cargar la prueba.' : 'Sin prueba.'}</div>`;
         cards.push(`<div class="card" data-sample="${esc(row.id)}" data-brand="${esc(row.brand_name)}"><b>${esc(row.brand_name)}</b>`
           + `<div class="label">Enviado por</div><div>${esc(names.get(String(row.submitted_by)) || 'Sin usuario')} · <span class="hint">${esc(date(row.submitted_at))}</span></div>`
-          + `<div class="label">Campañas</div><a href="${esc(MilaCore.freeSampleCampaignUrl(row.brand_name))}" target="_blank" rel="noopener">Ver campañas de ${esc(row.brand_name)} ↗</a>`
+          + `<div class="label">Campañas</div><a href="${esc(MilaCore.freeSampleCampaignUrl(row.brand_name))}" target="_blank" rel="noopener">Ver campañas de ${esc(row.brand_name)} ${icon('arrow-up-right')}</a>`
           + `<div class="label">Prueba</div>${proof}`
           + `<div class="actions" style="margin-top:12px"><button type="button" class="primary" data-review="approved">Aprobar</button><button type="button" class="danger" data-review="rejected">Rechazar</button></div></div>`);
       }
@@ -873,7 +942,7 @@
   }
 
   // ── Suggestions and bug reports (25.35.0) ───────────────────────────────────────
-  const FEEDBACK_KINDS = { suggestion: '💡 Sugerencia', bug: '🐞 Error' };
+  const FEEDBACK_KINDS = { suggestion: 'Sugerencia', bug: 'Error' };
   const FEEDBACK_STATUS = { new: ['Nuevo', 'warn'], seen: ['Visto', ''], resolved: ['Resuelto', 'ok'] };
   let feedback = [];
   async function loadFeedback() {
@@ -934,8 +1003,8 @@
       const list = Array.isArray(rows) ? rows : [];
       $('kitBadge').hidden = !list.length; $('kitBadge').textContent = String(list.length);
       box.innerHTML = list.length ? list.map(r => `<div class="card" data-kit="${esc(r.user_id)}"><b>${esc(r.email || 'Sin correo')}</b>`
-        + `<div>${esc(r.slug)} → <b>${esc(r.requested_slug)}</b> · <span class="hint">${esc(date(r.requested_at))}</span></div>`
-        + (r.taken ? '<div class="hint">⚠️ Ese nombre ya lo usa otro media kit: no se puede aceptar.</div>' : '')
+        + `<div>${esc(r.slug)} ${icon('arrow-right')} <b>${esc(r.requested_slug)}</b> · <span class="hint">${esc(date(r.requested_at))}</span></div>`
+        + (r.taken ? `<div class="hint">${icon('triangle-alert')} Ese nombre ya lo usa otro media kit: no se puede aceptar.</div>` : '')
         + `<div class="actions" style="margin-top:10px"><button type="button" class="primary" data-kit-accept="1"${r.taken ? ' disabled' : ''}>Aceptar cambio</button><button type="button" class="danger" data-kit-accept="0">Rechazar</button></div></div>`).join('')
         : '<div class="empty">No hay solicitudes de cambio de nombre.</div>';
     } catch (error) { box.innerHTML = '<div class="empty">No se pudieron cargar las solicitudes.</div>'; $('kitMsg').textContent = error.message; }
@@ -958,7 +1027,8 @@
       const admin = await rpc('is_admin');
       if (admin !== true) throw new Error('Esta página es solo para administradores de Mila.Desk.');
       $('who').textContent = 'Solo tú ves esta página. Cada acción se comprueba también en la base de datos.';
-      $('app').hidden = false; $('sectionsNav').hidden = false; $('earningsOpen').hidden = false;
+      $('app').hidden = false; $('sectionsNav').hidden = false; document.body.classList.add('side-on');
+      showSection(location.hash.slice(1));
       await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadKits(), loadFeedback(), loadEarnings()]);
       setInterval(() => { if (!document.hidden) loadOnline(); }, 60000);
     } catch (error) {
@@ -976,12 +1046,12 @@
   $('accessRefresh').addEventListener('click', loadAccess);
   $('grantSearch').addEventListener('input', renderGrants);
   $('mentoras').addEventListener('click', e => { if (!e.target.closest('summary')) mentorClick(e); });
-  $('mentoras').addEventListener('change', e => { // «Para redes» codes give 20 days by default
+  $('mentoras').addEventListener('change', e => { // «Para redes» codes give 10 days by default
     if (!e.target.matches('[data-msocial]')) return;
-    const days = e.target.closest('[data-mentor-card]')?.querySelector('[data-mdays]'); if (days) days.value = e.target.checked ? 20 : 30;
+    const days = e.target.closest('[data-mentor-card]')?.querySelector('[data-mdays]'); if (days) days.value = e.target.checked ? 10 : 14;
   });
   $('mentorsRefresh').addEventListener('click', loadAccess);
-  $('sectionsNav').addEventListener('click', () => { if (currentMentor) showMentor(''); showEarnings(false); });
+  $('sectionsNav').addEventListener('click', e => { const a = e.target.closest('[data-sec]'); if (!a) return; e.preventDefault(); if (currentMentor) showMentor(''); showSection(a.dataset.sec); });
   $('grantBtn').addEventListener('click', grantAccess);
   $('grantWho').addEventListener('keydown', e => { if (e.key === 'Enter') grantAccess(); });
   $('codeCreate').addEventListener('click', createCode);
@@ -993,8 +1063,13 @@
   $('onlineRefresh').addEventListener('click', loadOnline);
   $('onlineStats').addEventListener('click', e => { const b = e.target.closest('[data-online]'); if (b) { onlineView = b.dataset.online; renderOnline(); } });
   $('earningsRefresh').addEventListener('click', async () => { await loadMentorPanel(); await loadEarnings(); });
-  $('earningsOpen').addEventListener('click', () => showEarnings(true));
-  $('earningsBack').addEventListener('click', () => showEarnings(false));
+  $('onlineCard').addEventListener('click', () => showSection('enlinea'));
+  $('onlineSearch').addEventListener('input', renderOnline);
+  $('onlinePlan').addEventListener('change', renderOnline);
+  $('onlineList').addEventListener('click', e => { const p = e.target.closest('[data-person]'); if (p) openPerson(p.dataset.person); });
+  $('onlineList').addEventListener('keydown', e => { const p = e.target.closest('[data-person]'); if (p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPerson(p.dataset.person); } });
+  $('onlineDetail').addEventListener('click', e => { if (e.target === $('onlineDetail') || e.target.closest('[data-odclose]')) $('onlineDetail').hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('onlineDetail').hidden = true; });
   $('ganancias').addEventListener('click', earningsClick);
   $('ganancias').addEventListener('mouseover', earningsHover);
   $('earningsCsv').addEventListener('click', downloadEarningsCsv);

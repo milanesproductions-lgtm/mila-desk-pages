@@ -63,7 +63,28 @@ h3{margin:0 0 8px;font-size:13px;color:var(--m);text-transform:uppercase;letter-
 .eg-open{margin-left:auto;background:linear-gradient(135deg,#ff5800,#ff9a4d);border:0;color:#140a04;font-size:13.5px;padding:10px 18px;border-radius:12px;box-shadow:0 6px 22px rgba(255,88,0,.35)}
 .eg-open:hover{filter:brightness(1.08)}.eg-open.on{box-shadow:0 0 0 2px #fff4,0 6px 22px rgba(255,88,0,.35)}
 main.wide{max-width:1360px}
-#app.earnings-view>section:not(#ganancias){display:none}
+/* One section at a time, chosen in the menu on the left (owner, 2026-11-29). */
+#app>section:not(.on){display:none}
+nav.side{position:fixed;left:0;top:0;bottom:0;width:224px;z-index:30;background:#101010;border-right:1px solid #262626;padding:22px 12px;overflow-y:auto;display:block}
+nav.side .side-head{padding:0 10px 14px;font-weight:850;font-size:17px}nav.side .side-head small{display:block;color:#ff8a4c;font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;margin-top:2px}
+nav.side a{display:flex;align-items:center;gap:10px;padding:10px;margin-bottom:4px;border-radius:10px;color:#d6d6d6;text-decoration:none;font-weight:700;font-size:14px;border:1px solid transparent;background:none}
+nav.side a:hover{background:#1b1b1b;color:#fff;border-color:transparent}
+nav.side a[aria-current="page"]{background:rgba(255,88,0,.14);border-color:rgba(255,88,0,.35);color:#fff}
+nav.side .ico{width:22px;text-align:center;flex:none}nav.side .tag{margin-left:auto}
+body.side-on{padding-left:224px}
+@media (max-width:760px){nav.side{position:static;width:auto;display:flex;flex-wrap:wrap;gap:4px;border-right:0;border-bottom:1px solid #262626;padding:12px}nav.side .side-head{display:none}nav.side a{margin:0;padding:8px 10px}body.side-on{padding-left:0}}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;vertical-align:1px}.dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(74,222,128,.18)}
+button .mi,a .mi{margin-right:2px}
+.oc{display:grid;gap:2px;text-align:left;background:#111;border:1px solid rgba(74,222,128,.35);border-radius:12px;padding:10px 14px;min-width:240px;max-width:520px}
+.oc b{font-size:14px}.oc small{color:var(--m);font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc:hover{border-color:var(--ok)}
+.person{cursor:pointer}.person:hover{border-color:var(--o)}.person.on-now{border-color:rgba(74,222,128,.45)}
+.person .nums{display:flex;gap:14px;color:var(--m);font-size:12px;white-space:nowrap}.person .nums b{color:var(--w)}
+.od{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}
+.od .od-box{width:100%;max-width:640px;max-height:92vh;overflow-y:auto;background:var(--b2);border:1px solid var(--l);border-radius:16px;padding:20px}
+.od-bars{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;align-items:end;height:90px;margin:8px 0 4px}
+.od-bars i{display:block;background:var(--o);border-radius:4px 4px 0 0;min-height:3px}.od-bars i.zero{background:#2a2a2a}
+.od-days{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;color:var(--m);font-size:10px;text-align:center}
+.od-info{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;margin-top:12px}.od-info span{color:var(--m)}
 #ganancias{background:none;border:0;padding:0}
 .eg-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:22px}
 .eg-title{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:22px}
@@ -124,27 +145,41 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 <link rel="stylesheet" href="admin-web.css">
 </head>
 <body>
+<!-- Menu on the left like the Kit (owner's request 2026-11-29); Ganancias always first. -->
+<nav id="sectionsNav" class="side" hidden>
+  <div class="side-head">Mila.Desk<small>Administración</small></div>
+  <a href="#ganancias" data-sec="ganancias"><span class="ico"><i data-icon="wallet"></i></span>Ganancias</a>
+  <a href="#enlinea" data-sec="enlinea"><span class="ico"><i data-icon="activity"></i></span>En línea <span id="onlineBadge" class="tag ok" hidden></span></a>
+  <a href="#registros" data-sec="registros"><span class="ico"><i data-icon="user-plus"></i></span>Registros</a>
+  <a href="#accesos" data-sec="accesos"><span class="ico"><i data-icon="key-round"></i></span>Accesos</a>
+  <a href="#mentoras" data-sec="mentoras"><span class="ico"><i data-icon="users"></i></span>Afiliadas</a>
+  <a href="#muestras" data-sec="muestras"><span class="ico"><i data-icon="package"></i></span>Free Samples</a>
+  <a href="#kits" data-sec="kits"><span class="ico"><i data-icon="id-card"></i></span>Media kits <span id="kitBadge" class="tag warn" hidden></span></a>
+  <a href="#sugerencias" data-sec="sugerencias"><span class="ico"><i data-icon="message-square"></i></span>Sugerencias <span id="feedbackNewBadge" class="tag warn" hidden></span></a>
+</nav>
 <main>
 <header>
   <div><h1>Mila.Desk · <span>Administración</span></h1><div class="sub" id="who">Comprobando tu acceso…</div></div>
-  <nav id="sectionsNav" hidden><a href="#enlinea">🟢 En línea <span id="onlineBadge" class="tag ok" hidden></span></a><a href="#registros">Registros</a><a href="#accesos">Accesos</a><a href="#mentoras">Afiliadas</a><a href="#muestras">Free Samples</a><a href="#kits">Media kits <span id="kitBadge" class="tag warn" hidden></span></a><a href="#sugerencias">Sugerencias <span id="feedbackNewBadge" class="tag warn" hidden></span></a></nav>
-  <button id="earningsOpen" type="button" class="eg-open" hidden>💰 Ganancias</button>
 </header>
 
 <div id="locked" class="locked" hidden></div>
 
 <div id="app" hidden>
 <section id="enlinea">
-  <div class="head"><div><h2>🟢 En línea</h2><div class="hint">Quién tiene Mila.Desk abierto ahora (Amazon con la extensión, la ventanita o una herramienta del Kit) y quién lo usó hoy. Se actualiza solo cada minuto. Solo cuenta a quien ya tiene la versión 25.54.1 o más nueva.</div></div>
-    <button id="onlineRefresh" type="button">↻ Actualizar</button></div>
+  <div class="head"><div><h2>En línea</h2><div class="hint">Quién tiene Mila.Desk abierto ahora (Amazon con la extensión, la ventanita o una herramienta del Kit), quién lo usó hoy y en la semana. Toca a una persona para ver su ficha. Se actualiza solo cada minuto. Solo cuenta a quien ya tiene la versión 25.55.0 o más nueva; las visitas se guardan desde el 29 de noviembre de 2026.</div></div>
+    <button id="onlineRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div class="stats" id="onlineStats"></div>
-  <div class="online-list" id="onlineList"></div>
+  <div class="row" style="margin-bottom:10px"><input id="onlineSearch" placeholder="Buscar por usuario" style="flex:1;min-width:200px">
+    <select id="onlinePlan" aria-label="Plan"><option value="">Todos los planes</option><option value="pagando">Pagando</option><option value="prueba">En prueba</option><option value="fallido">Pago fallido</option><option value="codigo">Código</option><option value="regalo">Regalo</option><option value="gratis">Sin Premium</option></select></div>
+  <div class="hint" id="onlineViewHint"></div>
+  <div class="list" id="onlineList"></div>
   <div class="hint" id="onlineMsg"></div>
 </section>
+<div id="onlineDetail" class="od" hidden></div>
 
 <section id="registros">
   <div class="head"><div><h2>Registros recientes</h2><div class="hint">Aquí salen las cuentas que se registraron hoy. Para ver otros días, busca por usuario o correo. Dar acceso usa el correo de la cuenta.</div></div>
-    <div class="row"><label class="hint">Acceso hasta <input id="signupUntil" type="date"></label><button id="signupsRefresh" type="button">↻ Actualizar</button></div></div>
+    <div class="row"><label class="hint">Acceso hasta <input id="signupUntil" type="date"></label><button id="signupsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
   <div class="stats" id="signupStats"></div>
   <div class="row"><input id="signupSearch" placeholder="Buscar por usuario o correo" style="flex:1;min-width:220px"><label class="hint"><input id="signupOnlyFree" type="checkbox"> Solo plan gratis</label></div>
   <div class="tablewrap"><table><thead><tr><th>Usuario</th><th>Correo</th><th>Registro</th><th>Correo confirmado</th><th>Acceso</th><th></th></tr></thead><tbody id="signupRows"><tr><td colspan="6" class="empty">Cargando…</td></tr></tbody></table></div>
@@ -152,7 +187,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 </section>
 
 <section id="accesos">
-  <div class="head"><div><h2>Accesos</h2><div class="hint">Regala acceso, crea códigos y quita accesos.</div></div><button id="accessRefresh" type="button">↻ Actualizar</button></div>
+  <div class="head"><div><h2>Accesos</h2><div class="hint">Regala acceso, crea códigos y quita accesos.</div></div><button id="accessRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div class="grid2">
     <div>
       <h3>Regalar acceso</h3>
@@ -166,11 +201,11 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
         <label class="hint">Canjear antes del <input id="codeUntil" type="date"></label>
         <button id="codeCreate" class="primary" type="button">＋ Crear código</button>
       </div>
-      <div class="hint">Cada código sirve para una sola persona. Los días empiezan cuando la persona lo canjea. Quien usa un código ya no recibe los 14 días de prueba, y quien ya tuvo acceso gratis (código, prueba o regalo) no puede canjear otro. Los códigos de premio de las mentoras se crean en Mentoras. Deja «Canjear antes del» vacío para que no caduque.</div>
+      <div class="hint">Cada código sirve para una sola persona. Los días empiezan cuando la persona lo canjea. Quien usa un código ya no recibe la prueba gratis normal, y quien ya tuvo acceso gratis (código, prueba o regalo) no puede canjear otro. Los códigos de premio de las mentoras se crean en Mentoras. Deja «Canjear antes del» vacío para que no caduque.</div>
       <div id="codeBatch" class="batch" hidden>
         <b id="codeBatchTitle"></b>
         <textarea id="codeBatchList" readonly rows="6"></textarea>
-        <div class="row"><button id="codeCopyAll" type="button">Copiar todos</button><button id="codeCsv" type="button">⬇ Descargar lista</button><button id="codePdf" type="button">🖨 Generar PDF</button></div>
+        <div class="row"><button id="codeCopyAll" type="button">Copiar todos</button><button id="codeCsv" type="button"><i data-icon="download"></i> Descargar lista</button><button id="codePdf" type="button"><i data-icon="printer"></i> Generar PDF</button></div>
       </div>
       <div id="codeList" class="list"></div>
     </div>
@@ -184,14 +219,14 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 </section>
 
 <section id="mentoras">
-  <div class="head"><div><h2>Afiliadas</h2><div class="hint">Una por cada lista de códigos con nombre o creada aquí con su cuenta. Sus alumnos, su cuenta, la alianza de 6 meses, comisiones y más códigos.</div></div><button id="mentorsRefresh" type="button">↻ Actualizar</button></div>
+  <div class="head"><div><h2>Afiliadas</h2><div class="hint">Una por cada lista de códigos con nombre o creada aquí con su cuenta. Sus alumnos, su cuenta, la alianza de 6 meses, comisiones y más códigos.</div></div><button id="mentorsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div id="mentorList" class="list"><div class="empty">Cargando…</div></div>
   <div id="mentorMsg" class="msg" role="status"></div>
 </section>
 
-<section id="ganancias" hidden>
-  <div class="eg-top"><button id="earningsBack" type="button">← Volver a administración</button><div class="row"><button id="earningsCsv" type="button">⬇ Descargar para el contador</button><button id="earningsRefresh" type="button">↻ Actualizar</button></div></div>
-  <div class="eg-title"><div><h2>💰 Ganancias</h2><div class="hint">Lo que cobra Paddle, lo que se va en impuestos, comisiones y reembolsos, y lo que te queda. Los pagos se guardan desde el 16 de noviembre de 2026.</div></div>
+<section id="ganancias">
+  <div class="eg-top"><button id="onlineCard" type="button" class="oc" title="Abrir En línea"><b><span class="dot on"></span> En línea ahora: <span id="onlineCardCount">0</span></b><small id="onlineCardNames">Nadie en este momento</small></button><div class="row"><button id="earningsCsv" type="button"><i data-icon="download"></i> Descargar para el contador</button><button id="earningsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
+  <div class="eg-title"><div><h2>Ganancias</h2><div class="hint">Lo que cobra Paddle, lo que se va en impuestos, comisiones y reembolsos, y lo que te queda. Los pagos se guardan desde el 16 de noviembre de 2026.</div></div>
     <div class="eg-periods" id="earningsPeriods"><button type="button" data-period="month">Este mes</button><button type="button" data-period="last">Mes pasado</button><button type="button" data-period="3m">3 meses</button><button type="button" data-period="year">Este año</button><button type="button" data-period="all">Todo</button></div></div>
   <div id="earnings"><div class="empty">Cargando…</div></div>
   <div id="earningsMsg" class="msg" role="status"></div>
@@ -199,7 +234,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 
 <section id="muestras">
   <div class="head"><div><h2>Free Samples</h2><div class="hint">Solicitudes pendientes de revisión y categorías de las marcas aprobadas.</div></div>
-    <div class="row"><button id="fillBtn" type="button" hidden>Completar categorías</button><button id="samplesRefresh" type="button">↻ Actualizar</button></div></div>
+    <div class="row"><button id="fillBtn" type="button" hidden>Completar categorías</button><button id="samplesRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
   <div id="fillMsg" class="hint" role="status"></div>
   <div id="sampleCards" class="cards" style="margin-top:12px"><div class="empty">Cargando…</div></div>
   <div id="sampleMsg" class="msg" role="status"></div>
@@ -207,20 +242,21 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 
 <section id="kits">
   <div class="head"><div><h2>Media kits: cambios de nombre</h2><div class="hint">El nombre del enlace es fijo. Aquí salen las solicitudes de cambio. Al aceptar, el enlace cambia en ese momento y el anterior deja de funcionar.</div></div>
-    <button id="kitsRefresh" type="button">↻ Actualizar</button></div>
+    <button id="kitsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div id="kitList" class="list"><div class="empty">Cargando…</div></div>
   <div id="kitMsg" class="msg" role="status"></div>
 </section>
 
 <section id="sugerencias">
   <div class="head"><div><h2>Sugerencias y errores</h2><div class="hint">Lo que envían los creadores desde Configuración. Los nuevos aparecen primero.</div></div>
-    <div class="row"><select id="feedbackKind" aria-label="Tipo"><option value="">Todos los tipos</option><option value="suggestion">💡 Sugerencias</option><option value="bug">🐞 Errores</option></select><select id="feedbackStatus" aria-label="Estado"><option value="open">Sin resolver</option><option value="new">Nuevos</option><option value="seen">Vistos</option><option value="resolved">Resueltos</option><option value="">Todos</option></select><button id="feedbackRefresh" type="button">↻ Actualizar</button></div></div>
+    <div class="row"><select id="feedbackKind" aria-label="Tipo"><option value="">Todos los tipos</option><option value="suggestion">Sugerencias</option><option value="bug">Errores</option></select><select id="feedbackStatus" aria-label="Estado"><option value="open">Sin resolver</option><option value="new">Nuevos</option><option value="seen">Vistos</option><option value="resolved">Resueltos</option><option value="">Todos</option></select><button id="feedbackRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
   <div class="stats" id="feedbackStats"></div>
   <div id="feedbackList" class="list"><div class="empty">Cargando…</div></div>
   <div id="feedbackMsg" class="msg" role="status"></div>
 </section>
 </div>
 </main>
+<script src="lib/icons.js"></script>
 <script src="admin-web.js"></script>
 <script src="lib/mila-core.js"></script>
 <script src="admin.js"></script>

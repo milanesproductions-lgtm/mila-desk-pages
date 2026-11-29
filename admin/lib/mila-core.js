@@ -477,6 +477,25 @@
     return text;
   }
 
+  // «Tarifa real» next to SiteStripe's rate (owner's request 2026-11-29): SiteStripe shows the
+  // Associates (standard) rate; videos and the storefront earn the onsite (influencer) rate.
+  // Both per sale at today's price, and with the campaign (accepted, or the best one open).
+  // campaignPercent goes on top of each rate, as in formatOnsiteCommission. null = no price/rate.
+  function realRateBreakdown({price,standardPercent,crumbs,campaignPercent,campaignAccepted}={}){
+    const p=Number(price), std=Number(standardPercent);
+    if(price==null||price===""||!Number.isFinite(p)||p<=0||standardPercent==null||standardPercent===""||!Number.isFinite(std)||std<=0) return null;
+    const cut=n=>Math.round(p*n)/100; // dollars for a percent
+    const c=Number(campaignPercent)>0?Number(campaignPercent):0;
+    const range=onsiteRateRange(std,crumbs);
+    return {
+      price:p,
+      associates:{percent:std,amount:cut(std)},
+      influencer:range?{min:range.min,max:range.max,exact:range.exact,amountMin:cut(range.min),amountMax:cut(range.max)}:null,
+      campaign:c?{percent:c,accepted:!!campaignAccepted,associatesAmount:cut(std+c),
+        influencerMin:range?cut(range.min+c):null,influencerMax:range?cut(range.max+c):null}:null
+    };
+  }
+
   // Why a video position could not be verified (shown under "No verificado").
   function placementUnverifiedReason(p){
     if(!p) return "";
@@ -1940,6 +1959,11 @@
       :tr("Esta cuenta de Amazon ya está ligada a otra cuenta de Mila.Desk. Cierra sesión y entra con esa cuenta. Si es un error, escríbenos a milanes@mila-desk.com.");
     return "";
   }
+  // Deleting the account doesn't cancel the subscription in Paddle (owner, 2026-11-28): with one
+  // that can still charge, first cancel it. Same states as delete_my_account() checks.
+  function subscriptionBlocksDelete(rows){
+    return (Array.isArray(rows)?rows:[]).some(r=>["on_trial","trialing","active","past_due","paused"].includes(String(r?.status||"")));
+  }
   function presenceSummary(rows,now=Date.now()){
     const day=new Date(now); day.setHours(0,0,0,0);
     const seen=(rows||[]).map(r=>({...r,at:Date.parse(r?.last_seen_at||"")})).filter(r=>Number.isFinite(r.at)&&r.at<=now+60000).sort((a,b)=>b.at-a.at);
@@ -1947,6 +1971,34 @@
     const today=seen.filter(r=>r.at>=day.getTime());
     return {online,today,onlineCount:online.length,todayCount:today.length};
   }
+  // 🟢 En línea panel (owner's request 2026-11-29): one row per person seen or signed up, with her
+  // plan group, and the lists «pagan pero no entran» (Premium, PRESENCE_IDLE_DAYS+ days without
+  // opening Mila.Desk) and «nunca la abrieron». overview: admin_presence_overview(); signups:
+  // admin_recent_signups(); subs: admin_subscription_states(); mentors/links: Map by user_id.
+  const PRESENCE_IDLE_DAYS=5;
+  const PLAN_LABELS={pagando:"Pagando",prueba:"En prueba",fallido:"Pago fallido",codigo:"Código",regalo:"Regalo",gratis:"Sin Premium"};
+  function onlinePeople({overview=[],signups=[],subs=[],mentors=new Map(),links=new Map(),now=Date.now()}={}){
+    const seen=new Map((overview||[]).filter(o=>o?.user_id).map(o=>[o.user_id,o]));
+    const sign=new Map((signups||[]).filter(r=>r?.user_id).map(r=>[r.user_id,r]));
+    const sub=new Map((subs||[]).filter(r=>r?.user_id).map(r=>[r.user_id,r]));
+    const rows=[];
+    for(const id of new Set([...seen.keys(),...sign.keys()])){
+      const o=seen.get(id), r=sign.get(id)||{}, st=String(sub.get(id)?.status||"");
+      const at=Date.parse(o?.last_seen_at||""), seenAt=Number.isFinite(at)&&at<=now+60000?at:null;
+      const active=!!r.plan&&(!r.expires_at||Date.parse(r.expires_at)>now);
+      const plan=st==="active"?"pagando":["on_trial","trialing"].includes(st)?"prueba":st==="past_due"?"fallido"
+        :!active?"gratis":r.source==="licencia"?"pagando":r.source==="admin"?"regalo":"codigo";
+      const premium=plan!=="gratis";
+      rows.push({user_id:id,username:r.username||o?.username||"",plan,premium,at:seenAt,version:o?.version||"",
+        online:seenAt!==null&&now-seenAt<=PRESENCE_ONLINE_MIN*60000,
+        visitsToday:Number(o?.visits_today)||0,visitsWeek:Number(o?.visits_week)||0,visitsTotal:Number(o?.visits_total)||0,
+        mentor:mentors?.get?.(id)||"",handle:links?.get?.(id)?.handle||"",createdAt:r.created_at||null,
+        idle:premium&&(seenAt===null||now-seenAt>PRESENCE_IDLE_DAYS*864e5),never:seenAt===null});
+    }
+    return rows.sort((a,b)=>(b.online-a.online)||((b.at??-1)-(a.at??-1))||String(a.username).localeCompare(String(b.username)));
+  }
+  // A person's storefront on Amazon (the handle saved when she linked her Amazon account).
+  const storefrontUrl=h=>{ const v=String(h||"").trim(); return /^[A-Za-z0-9._-]{1,80}$/.test(v)?"https://www.amazon.com/shop/"+v:""; };
   // Pages of the extension call this once: «still here» now, every few minutes and when the tab
   // comes back, only while it is visible. The service worker sends it (MILA_PRESENCE).
   function presenceStart(){
@@ -1973,8 +2025,18 @@
     }
     return first===null?null:new Date(first).toISOString().slice(0,10);
   }
-  function mentorCommissions({payments=[],payouts=[],now=Date.now(),kind="mentora"}={}){
-    const influencer=kind==="influencer";
+  // Owner, 2026-11-28: only Ysmalia, Mayde and Leidy Sanchez keep the 25–40 % tiers, for 6 months from their
+  // first paid charge; then, and for every other mentor, a flat 25 % (annual stays 25 USD fixed).
+  // shortcut: matched by name; store a per-mentor plan in the mentors table if more exceptions appear.
+  const TIERED_MENTORS=["ysmalia","mayde","leidy sanchez"], FLAT_COMMISSION_RATE=0.25;
+  // Time (ms) until which a mentor earns by tiers; 0 = never; Infinity = her 6 months haven't started.
+  function tieredUntil(name,payments){
+    if(!TIERED_MENTORS.includes(String(name||"").trim().toLowerCase())) return 0;
+    const first=firstPaidCharge(payments); if(!first) return Infinity;
+    const d=new Date(first+"T00:00:00Z"); d.setUTCMonth(d.getUTCMonth()+6); return d.getTime();
+  }
+  function mentorCommissions({payments=[],payouts=[],now=Date.now(),kind="mentora",name=""}={}){
+    const influencer=kind==="influencer", until=tieredUntil(name,payments);
     if(kind==="mila") payments=[]; // the owner's own group earns no commission
     const refunded=new Map();
     for(const p of payments||[]) if(p?.kind==="refund"&&p.status==="approved"&&p.transaction_id)
@@ -2002,14 +2064,19 @@
       const m=months.get(key)||{month:key,netCents:0,students:new Set(),fixedCents:0,fixedCount:0,items:[]};
       if(type==="mensual"){ m.netCents+=net; if(p.user_id) m.students.add(p.user_id); }
       else { m.fixedCents+=FIXED_COMMISSION_CENTS[type]; m.fixedCount++; }
-      m.items.push({user_id:p.user_id||null,type,occurred_at:p.occurred_at,netCents:net});
+      m.items.push({user_id:p.user_id||null,type,occurred_at:p.occurred_at,netCents:net,tiered:at<until});
       months.set(key,m);
     }
     const list=[...months.values()].sort((a,b)=>a.month.localeCompare(b.month)).map(m=>{
-      const rate=m.students.size?commissionRate(m.students.size):0;
-      const percentCents=Math.round(m.netCents*rate);
+      const tierRate=m.students.size?commissionRate(m.students.size):0;
+      const rateOf=i=>i.tiered?tierRate:FLAT_COMMISSION_RATE;
+      const monthly=m.items.filter(i=>i.type==="mensual");
+      // The month that crosses the end of the 6 months mixes both; it shows the higher rate.
+      const rate=monthly.length?Math.max(...monthly.map(rateOf)):0;
+      const tieredNet=monthly.filter(i=>i.tiered).reduce((t,i)=>t+i.netCents,0);
+      const percentCents=Math.round(tieredNet*tierRate)+Math.round((m.netCents-tieredNet)*FLAT_COMMISSION_RATE);
       return {month:m.month,students:m.students.size,netCents:m.netCents,rate,fixedCount:m.fixedCount,fixedCents:m.fixedCents,
-        commissionCents:percentCents+m.fixedCents,items:m.items.map(i=>({...i,commissionCents:i.type==="mensual"?Math.round(i.netCents*rate):FIXED_COMMISSION_CENTS[i.type]}))};
+        commissionCents:percentCents+m.fixedCents,items:m.items.map(i=>({...i,commissionCents:i.type==="mensual"?Math.round(i.netCents*rateOf(i)):FIXED_COMMISSION_CENTS[i.type]}))};
     });
     const earnedCents=list.reduce((t,m)=>t+m.commissionCents,0);
     const paidCents=(payouts||[]).reduce((t,p)=>t+Math.max(0,Number(p?.amount_cents)||0),0);
@@ -2020,15 +2087,17 @@
   // Mentor panel (owner's request 2026-11-22): the rate she earns this month so far, from how many
   // different students paid a monthly charge this calendar month (refunded charges don't count),
   // and how many more she needs for the next tier.
-  function mentorRateNow({payments=[],now=Date.now()}={}){
-    const month=new Date(now).toISOString().slice(0,7), refunded=new Set();
+  function mentorRateNow({payments=[],now=Date.now(),name=""}={}){
+    const month=new Date(now).toISOString().slice(0,7), refunded=new Set(), until=tieredUntil(name,payments);
     for(const p of payments||[]) if(p?.kind==="refund"&&p.status==="approved"&&p.transaction_id) refunded.add(p.transaction_id);
     const who=new Set();
     for(const p of payments||[]) if(p?.kind==="charge"&&["completed","paid"].includes(p.status)&&!isAnnualCharge(p)
       &&!refunded.has(p.external_id)&&String(p.occurred_at||"").slice(0,7)===month&&p.user_id) who.add(p.user_id);
-    const students=who.size, rate=commissionRate(students);
-    const up=COMMISSION_TIERS.slice().reverse().find(([min])=>min>students);
-    return {month,students,rate,next:up?{students:up[0],missing:up[0]-students,rate:up[1]}:null};
+    const students=who.size;
+    if(now>=until) return {month,students,rate:FLAT_COMMISSION_RATE,flat:true,next:null,tieredUntil:null};
+    const rate=commissionRate(students), up=COMMISSION_TIERS.slice().reverse().find(([min])=>min>students);
+    return {month,students,rate,flat:false,next:up?{students:up[0],missing:up[0]-students,rate:up[1]}:null,
+      tieredUntil:Number.isFinite(until)?new Date(until).toISOString().slice(0,10):null};
   }
   // Days left of a student's free time (beta code or the 14-day trial); null when not known.
   function freeDaysLeft(row,now=Date.now()){
@@ -2105,7 +2174,7 @@
       already_used:tr("Ya usaste este código."),exhausted:tr("Ese código ya alcanzó su límite de usos."),
       // One free access per person (owner's decision, 2026-11-15); the code stays unused.
       has_access:tr("Ya tienes acceso Premium. Este código no hace falta: guárdalo para otra persona."),
-      had_free:tr("Esta cuenta ya usó su acceso gratis (un código, la prueba de 14 días o un regalo). Los códigos son para cuentas que nunca lo han tenido."),
+      had_free:tr("Esta cuenta ya usó su acceso gratis (un código, la prueba gratis o un regalo). Los códigos son para cuentas que nunca lo han tenido."),
       prize_used:tr("Ya canjeaste un código de premio antes.")})[result?.reason]||tr("No se pudo activar el código.");
   }
 
@@ -2658,7 +2727,7 @@
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
-    {version:"25.54.0",items:["✨ Títulos con IA en Creator Hub: junto a «Título», Mila.Desk te propone 5 títulos de 60 caracteres o menos para tu video, con tu estilo y los datos del producto etiquetado. Para suscripciones pagadas.",
+    {version:"25.55.0",items:["✨ Títulos con IA en Creator Hub: junto a «Título», Mila.Desk te propone 5 títulos de 60 caracteres o menos para tu video, con tu estilo y los datos del producto etiquetado. Para suscripciones pagadas.",
       "🏷️ Etiquetar productos: junto a «Buscar en Amazon» salen tus campañas aceptadas con todos sus productos, y «Usar este ASIN» lo busca por ti.",
       "🩺 Hospital de videos: te dice cuántas veces sale cada video («Sale en X de cada 10 visitas»), marca en amarillo los que salen poco y trae una revisión semanal con IA que te dice qué cambiar primero (para suscripciones pagadas). Ya no muestra borradores.",
       "✉️ Radar: en las campañas grises (cupo completo) ahora puedes escribir a la marca, ver el producto o abrir la campaña.",
@@ -2667,6 +2736,10 @@
       "⬇ Descargar mis videos: marca los que quieras o «Descargar todos», en un solo ZIP o uno por uno a tu carpeta de Descargas.",
       "🎟️ Panel de mentoras e influencers: al copiar un código queda tachado al final de la lista; si la persona no lo usó, lo vuelves a poner disponible.",
       "💳 Si usaste un código con tarjeta y te falta ponerla, Mila.Desk te muestra los pasos para terminar. Si no te llegó el correo de confirmación, ahora puedes pedir otro.",
+      "🛍️ ¿Solo tienes Amazon Asociados, sin Creator Connections? Ya puedes empezar tu prueba gratis de Premium.",
+      "🔒 Tu cuenta de Mila.Desk queda ligada a tu cuenta de Amazon. Si en este Chrome se abre otra cuenta de Amazon, Premium se pausa hasta que vuelvas a la tuya.",
+      "🧰 Kit Premium: si todavía no tienes Premium, te muestra cómo activarlo con un solo botón.",
+      "🗑️ Eliminar tu cuenta: primero te pide cancelar tu suscripción en Paddle, para que no se te siga cobrando.",
       "🔧 Arreglos: el Hospital y el panel de afiliada abren bien, y el análisis completo de conversaciones tiene más espacio para guardarse."]},
     {version:"25.53.1",items:["🎯 Galería y carrusel más exactos: Amazon muestra solo una parte de los videos en cada visita, así que Mila.Desk ahora revisa varias veces antes de decir que tu video no aparece."]},
     {version:"25.53.0",items:["🩺 Hospital de videos: revisa todos tus videos y te dice cuáles muestra Amazon (en verde) y cuáles no salen ni en la galería ni en el carrusel (en rojo). También te avisa si tu video está en otra variante que la de tu campaña.",
@@ -2683,9 +2756,9 @@
       "🎬 Campañas de mis videos: los videos que ya enviaste salen de la lista y hay un botón «↻ Actualizar».",
       "🎁 Free Samples: cada marca dice cuántas campañas tiene disponibles."]},
     {version:"25.50.0",items:["☁️ Tu historial de Mensajes a marcas, la lista de Insistir, tus mensajes guardados, tus plantillas y tus datos de Ventas ahora tienen copia en la nube: no se pierden si cambias de computadora."]},
-    {version:"25.49.0",items:["📌 En la página de una campaña, el Radar tiene «📌 Insistir a esta marca»: la marca pasa a la lista de Insistir de Mensajes a marcas."]},
+    {version:"25.49.0",items:["📌 En la página de una campaña, el Radar tiene «Insistir a esta marca»: la marca pasa a la lista de Insistir de Mensajes a marcas."]},
     {version:"25.48.0",items:["📤 Campañas de mis videos: envía tu video a las campañas aceptadas que aún no tienen contenido, con un botón, y si quieres avísale a la marca. Nada se envía sin tu clic."]},
-    {version:"25.47.0",items:["📌 Mensajes a marcas: marca con 📌 las marcas que no te responden, revisa si ya te contestaron y vuelve a escribirles una vez por semana. Las marcas ahora se cargan de 100 en 100."]},
+    {version:"25.47.0",items:["📌 Mensajes a marcas: marca con el alfiler las marcas que no te responden, revisa si ya te contestaron y vuelve a escribirles una vez por semana. Las marcas ahora se cargan de 100 en 100."]},
     {version:"25.46.0",items:["📨 Mensajes a marcas: busca marcas con campañas abiertas por categoría y envíales tu mensaje con un botón. Mila.Desk te avisa con cuáles ya hablaste."]},
     {version:"25.45.0",items:["📋 ⑤ TAREAS ahora se llama ⑤ PENDIENTES.","📤 Pendientes muestra tus campañas aceptadas a las que todavía no les enviaste contenido, con los días que les quedan."]},
     {version:"25.44.0",items:["✅ «Campañas de mis videos»: marca las campañas disponibles y acéptalas todas con un botón, sin ir una por una. Nada se acepta sin tu clic.","🔆 Las campañas disponibles se ven mucho más en Video Intelligence, y en «Campañas de mis videos» los videos con campaña disponible salen primero.","⚙️ Configuración más ordenada: tu cuenta y tu usuario en un solo cajón, lo que más usas arriba y el respaldo de datos junto al final."]},
@@ -2709,13 +2782,16 @@
     if(!lastSeen) return [];
     return notes.filter(n=>compareVersions(n.version,lastSeen)>0&&compareVersions(n.version,current)<=0);
   }
+  // The notes keep their leading emoji (it is also the translation key); on screen it is drawn
+  // as this line icon (owner's request 2026-11-29: icons instead of emojis). Unknown → "sparkles".
+  const NOTE_ICONS={"✨":"sparkles","🏷️":"tag","🩺":"stethoscope","✉️":"mail","📨":"inbox","🧰":"briefcase","⬇":"download","🎟️":"ticket","💳":"credit-card","🛍️":"shopping-bag","🔒":"lock","🗑️":"trash-2","🔧":"wrench","🎯":"target","🚫":"ban","💡":"lightbulb","🔥":"flame","⏸️":"pause","🪪":"id-card","🤔":"circle-help","📦":"package","🎬":"clapperboard","🎁":"gift","☁️":"cloud","📌":"pin","📤":"upload","📋":"list","✅":"circle-check","🔆":"sun","⚙️":"settings","⭐":"star","👤":"user","🆕":"sparkle","📊":"chart-column","＋":"plus","🎛":"sliders-horizontal","🌐":"globe"};
   // One note as a card for the Novedades poster (owner's request 2026-11-21): the leading
-  // emoji is the icon and a short part before ":" is the title ("🪪 Media kit: arma…").
+  // emoji gives the icon and a short part before ":" is the title ("🪪 Media kit: arma…").
   function releaseNoteParts(text){
     let s=String(text||"").trim(), icon="✨", title="";
     const m=s.match(/^([^\p{L}\p{N}\s«"(¿¡]+)\s+(.+)$/su); if(m){ icon=m[1]; s=m[2]; }
     const c=s.indexOf(": "); if(c>0&&c<=40){ title=s.slice(0,c); s=s.slice(c+2); s=s.charAt(0).toUpperCase()+s.slice(1); }
-    return {icon,title,text:s};
+    return {icon,name:NOTE_ICONS[icon]||"sparkles",title,text:s};
   }
 
   // 📌 Pinterest shows as «Próximamente» (owner's request 2026-11-26): the button and the Kit bar
@@ -2723,7 +2799,7 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,amazonLinkMessage,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,presenceChangeText,titleLogUpdate,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,presenceChangeText,titleLogUpdate,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
@@ -2734,7 +2810,7 @@
     parseAmazonPrice,addPriceObservation,summarizePriceHistory,formatPriceHistory,formatShortDateEs,
     isCreatorVideoId,isBrandVideoId,isProductVideoId,parseRelatedVideosHtml,extractCarouselIds,sampleVideoIds,parseRelatedVideoCards,summarizeVideoPool,parseBestSellersRank,
     computeVideoPlacement,placementContextNote,recordAdvice,
-    onsiteRateRange,formatPercentEs,formatOnsiteCommission,
+    onsiteRateRange,formatPercentEs,formatOnsiteCommission,realRateBreakdown,
     createPacer,amazonRequestClass,walkTokenPages,toJoinedCampaign,uniqueBy,campaignSearchRows,
     toOpenOpportunities,matchJoinedCampaigns,chooseProductCampaign,parseBoughtBadge,formatBoughtLabel,
     mergeDemandObservation,
@@ -2743,7 +2819,7 @@
     storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
     OUTREACH_LIMITS,outreachBrandRows,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
     recordScore,siblingsFromHtml,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
-    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,freeDaysLeft,partnerActivity,
+    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
     ORIGIN,ACCESS_PLAN_LABELS,normalizeAccess,describeAccess,accessPlanLabel,profileInitial,identifiedSalesDays,redeemMessage,FEEDBACK_LIMITS,feedbackBrowser,feedbackCheck,feedbackMessage,
     COLLAB_STAGES,findCollaborationKey,parseReportMoney,parseSalesRow,mergeSalesDays,normalizeCcDays,mergeCcDays,withCcEarnings,salesCatalog,salesProductsKey,SALES_PANEL_ENABLED,parseLinkedProductRow,salesLinkedKey,keepLinkedProducts,ownSalesCatalog,keepSalesProducts,salesProductFromFacts,addSalesProducts,pricesForDate,deduceDaySales,isConversationListMarker,isCreatorConnectionsUrl,pickConversationTab,ANALYSIS_SNAPSHOT_KEYS,cancelledAnalysisState,FEATURE_SWITCHES,normalizeFeatures,videoCoverUrl,videoDurationSecs,videoCoverStats,videoHealth,acceptedCampaignUrl,campaignIdFromUrl,sameBrand,acceptedCampaignsForBrand,mergeAcceptedCampaigns,unlinkedAcceptedCampaigns,campaignLabel
   });

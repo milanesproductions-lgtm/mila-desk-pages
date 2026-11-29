@@ -10,7 +10,7 @@
   const usd = c => '$' + ((Number(c) || 0) / 100).toFixed(2);
   const day = iso => iso ? new Date(iso).toLocaleDateString('es-DO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   const monthName = key => new Date(`${key}-15T12:00:00`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric' });
-  const STATE = { pagando: ['Pagando (con suscripción)', 'ok'], pago_fallido: ['⚠️ Pago fallido (se reintenta el cobro)', 'bad'], gratis: ['Periodo gratis', 'warn'], sin_tarjeta: ['Falta poner la tarjeta', 'warn'], sin_pagar: ['Terminó sin pagar', ''], cancelo: ['Canceló', 'bad'], otro_acceso: ['Otro acceso', ''] };
+  const STATE = { pagando: ['Pagando (con suscripción)', 'ok'], pago_fallido: ['Pago fallido (se reintenta el cobro)', 'bad'], gratis: ['Periodo gratis', 'warn'], sin_tarjeta: ['Falta poner la tarjeta', 'warn'], sin_pagar: ['Terminó sin pagar', ''], cancelo: ['Canceló', 'bad'], otro_acceso: ['Otro acceso', ''] };
   const TYPE = { mensual: 'Mensual', anual: 'Anual', primero: 'Primer pago (mensual)', primero_anual: 'Primer pago (anual)' };
   let data = null, filter = '';
   // «Mis códigos» (owner's request 2026-11-25): its own screen; 5 codes per group until «Mostrar todos»;
@@ -40,7 +40,7 @@
       data = await res.json();
       if (!data?.partner) throw new Error(preview ? `No hay ninguna mentora ni influencer llamada «${preview}».` : 'Esta cuenta no está ligada a ninguna mentora ni influencer. Si crees que es un error, escríbenos.');
       $('previewNote').hidden = !preview;
-      if (preview) $('previewNote').textContent = `👁 Vista de administración: así ve su panel ${data.partner.name}. Se actualiza sola cada 2 minutos.`;
+      if (preview) $('previewNote').textContent = `Vista de administración: así ve su panel ${data.partner.name}. Se actualiza sola cada 2 minutos.`;
       render();
     } catch (error) {
       $('app').hidden = true; $('who').textContent = '';
@@ -64,14 +64,16 @@
     const yearEnd = !influencer && MilaCore.mentorFreeYearEnd(p.started_at);
     if (yearEnd) { $('myAccess').hidden = false; $('myAccess').textContent = `Tu año de Premium gratis por la alianza: hasta el ${day(yearEnd + 'T12:00:00')}`; }
     // The rate she earns this month so far (mentors only; an influencer earns fixed amounts).
-    const r = MilaCore.mentorRateNow({ payments: data.payments, now });
+    const r = MilaCore.mentorRateNow({ payments: data.payments, now, name: p.name });
     $('rateNow').hidden = influencer;
-    if (!influencer) $('rateNow').innerHTML = (r.students
+    if (!influencer && r.flat) $('rateNow').innerHTML = 'Ganas el <b>25 %</b> de lo que paga cada alumna con plan mensual, sin importar cuántas sean.';
+    else if (!influencer) $('rateNow').innerHTML = (r.students
       ? `Este mes estás ganando el <b>${Math.round(r.rate * 100)} %</b> porque ${r.students === 1 ? 'ya pagó 1 alumna' : `ya pagaron ${r.students} alumnas`} con plan mensual en ${esc(monthName(r.month))}.`
       : `Este mes todavía no ha pagado ninguna alumna con plan mensual. Con la primera ganas el <b>25 %</b>.`)
       + (r.next && r.students ? `<small>Con ${r.next.missing} ${r.next.missing === 1 ? 'alumna más' : 'alumnas más'} pagando este mes (${r.next.students} en total) subes al ${Math.round(r.next.rate * 100)} % de todo el mes.</small>` : '')
-      + (!r.next ? '<small>Ya estás en el porcentaje más alto.</small>' : '');
-    const c = MilaCore.mentorCommissions({ payments: data.payments, payouts: data.payouts, now, kind: p.kind });
+      + (!r.next ? '<small>Ya estás en el porcentaje más alto.</small>' : '')
+      + `<small>Los escalones valen ${r.tieredUntil ? `hasta el ${day(r.tieredUntil + 'T12:00:00')}` : 'durante 6 meses desde la primera suscripción pagada'}; después ganas el 25 % fijo.</small>`;
+    const c = MilaCore.mentorCommissions({ payments: data.payments, payouts: data.payouts, now, kind: p.kind, name: p.name });
 
     // Money: what she is owed now, what waits, totals.
     const monthEnd = new Date(); monthEnd.setMonth(monthEnd.getMonth() + 1, 1); monthEnd.setHours(0, 0, 0, 0);
@@ -88,7 +90,8 @@
     $('rules').innerHTML = (influencer
       ? ['Ganas 5 USD por cada persona que pague su primer mes con tu código, o 15 USD si paga el plan anual (una sola vez por persona).',
         'Mientras la persona está en sus días de prueba no hay comisión.']
-      : ['Alumnas con plan mensual: del 25 % al 40 % de lo que paga, según cuántas pagan en el mes (1–25: 25 %, 26–50: 30 %, 51–99: 35 %, 100+: 40 %).',
+      : [r.flat ? 'Alumnas con plan mensual: el 25 % fijo de lo que paga cada una.'
+        : 'Alumnas con plan mensual: del 25 % al 40 % de lo que paga, según cuántas pagan en el mes (1–25: 25 %, 26–50: 30 %, 51–99: 35 %, 100+: 40 %), durante tus primeros 6 meses; después, 25 % fijo.',
         'Alumnas con plan anual: 25 USD fijos cada año que pagan (no cuentan para subir el porcentaje).'])
       .concat(['Cada pago cuenta 30 días después de cobrado, si no hubo reembolso ni reclamo.', 'Si un pago se reembolsa después de pagarte, se descuenta del siguiente pago.'])
       .map(t => `<li>${esc(t)}</li>`).join('');
@@ -118,7 +121,7 @@
       .map(([k, t, n]) => `<button type="button" class="stat ${filter === k ? 'on' : ''}" data-filter="${k}"><b>${n}</b><span>${t}</span></button>`).join('');
     const shown = students.filter(s => !filter || s.state === filter || filter === 'o:' + s.origin);
     $('students').innerHTML = shown.length ? `<table><thead><tr><th>Usuario</th><th>Correo</th><th>Estado</th><th>Plan</th>${socialCodes.size ? '<th>Vino por</th>' : ''}<th>Canjeó</th><th>Te dejó</th></tr></thead><tbody>${
-      shown.map(s => { const [t, cls] = STATE[s.state] || ['—', '']; const left = s.state === 'gratis' ? MilaCore.freeDaysLeft(s, now) : null; return `<tr><td><b>${esc(s.username || 'Sin usuario')}</b></td><td class="small">${esc(s.email || '')}</td><td><span class="tag ${cls}">${left == null ? t : `${t} · ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}`}</span></td><td class="small">${lastType.get(s.id) || '—'}</td>${socialCodes.size ? `<td class="small">${s.origin === 'redes' ? '🌐 Redes' : '🎓 Curso'}</td>` : ''}<td class="small">${day(s.redeemed_at)}</td><td>${usd(perStudent.get(s.id) || 0)}</td></tr>`; }).join('')
+      shown.map(s => { const [t, cls] = STATE[s.state] || ['—', '']; const left = s.state === 'gratis' ? MilaCore.freeDaysLeft(s, now) : null; return `<tr><td><b>${esc(s.username || 'Sin usuario')}</b></td><td class="small">${esc(s.email || '')}</td><td><span class="tag ${cls}">${left == null ? t : `${t} · ${left === 1 ? 'queda 1 día' : `quedan ${left} días`}`}</span></td><td class="small">${lastType.get(s.id) || '—'}</td>${socialCodes.size ? `<td class="small">${s.origin === 'redes' ? MilaIcons.svg('globe') + ' Redes' : MilaIcons.svg('graduation-cap') + ' Curso'}</td>` : ''}<td class="small">${day(s.redeemed_at)}</td><td>${usd(perStudent.get(s.id) || 0)}</td></tr>`; }).join('')
     }</tbody></table>` : '<div class="empty">Todavía no hay alumnos con tus códigos.</div>';
 
     // Activity.
@@ -153,7 +156,7 @@
       + '<p class="hint noprint" id="copyMsg"></p>'
       + (!free.length ? '<div class="empty">No te quedan códigos libres.</div>'
         : !social.length ? group('todos', free, 'Tus códigos libres')
-        : (freeCourse.length ? group('curso', freeCourse, '🎓 Para tu curso') : '') + (freeSocial.length ? group('redes', freeSocial, '🌐 Para tus redes (20 días gratis, el primer mes 15 USD)') : ''));
+        : (freeCourse.length ? group('curso', freeCourse, MilaIcons.svg('graduation-cap') + ' Para tu curso') : '') + (freeSocial.length ? group('redes', freeSocial, MilaIcons.svg('globe') + ' Para tus redes (10 días gratis, el primer mes 17 USD)') : ''));
     $('app').classList.toggle('codes-view', codesView);
     $('app').hidden = false;
   }
