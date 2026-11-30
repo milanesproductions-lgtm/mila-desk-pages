@@ -151,6 +151,7 @@
     if (!use || (!rows.length && !vids)) return `<h3>Uso de herramientas</h3><div class="hint">Todavía no hay datos de uso. Se guardan desde la versión 25.56.0, cuando usa Mila.Desk con la sesión iniciada.</div>`;
     const max = Math.max(1, ...rows.map(([, n]) => n));
     return `<h3>Uso de herramientas</h3>
+      <div class="hint" style="margin-bottom:6px">Cuántas veces hizo cada cosa con Mila.Desk (por ejemplo, cuántas veces envió o pegó un mensaje predeterminado en un chat), no cuántos tiene guardados.</div>
       <div class="od-info">${rows.map(([label, n]) => `<span>${esc(label)}</span><b>${n.toLocaleString('es-DO')} <i style="display:inline-block;vertical-align:middle;height:6px;border-radius:3px;background:var(--o);width:${Math.max(4, Math.round(n / max * 120))}px"></i></b>`).join('')}
         <span>Videos enviados a campañas (guardados)</span><b>${vids} en total · ${Number(use.videos_week) || 0} en 7 días</b>
         ${use.since ? `<span>Contando desde</span><b>${esc(date(new Date(Number(use.since)).toISOString()))}</b>` : ''}</div>`;
