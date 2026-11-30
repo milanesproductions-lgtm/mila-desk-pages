@@ -505,6 +505,7 @@
         return s.plan_expires_at ? `el mes terminó el ${new Date(s.plan_expires_at).toLocaleDateString('es-DO')}` : '';
       };
       return `<div class="mentor" data-mentor-card="${esc(name)}"><div class="row" style="align-items:center"><button type="button" data-mback>${icon('arrow-left')} Volver a afiliadas</button><h3 style="margin:0;font-size:18px;text-transform:none;letter-spacing:0;color:var(--w)">${partnerBadge(mentor?.kind).icon} ${esc(name)}${partnerBadge(mentor?.kind).tag}${mentor?.active === false ? ' <span class="tag warn">terminada</span>' : ''}</h3>${mentor?.kind === 'mila' ? '' : `<button type="button" class="primary" data-mview="${esc(mentor?.name || name)}" style="margin-left:auto">${icon('eye')} Ver su panel como ella lo ve</button>`}</div>
+        <details style="margin:6px 0"><summary class="hint" style="cursor:pointer">${icon('pencil')} Editar nombre</summary><div class="row" style="margin-top:6px"><input data-mrename value="${esc(name)}" maxlength="80" style="flex:1;min-width:200px"><button type="button" class="primary" data-mrenamesave="${esc(name)}">Guardar nombre</button></div><div class="hint">Cambia el nombre en su ficha, sus códigos y sus pagos. Sus alumnos y comisiones no cambian.</div></details>
         ${sum.alerts.map(a => `<div class="alert ${esc(a.kind)}">${esc(a.text)}</div>`).join('')}
         <div class="stats">${[[sum.count.pagando, 'pagando'], ...(sum.count.pago_fallido ? [[sum.count.pago_fallido, 'con pago fallido']] : []), [sum.count.gratis, 'en periodo gratis'], [sum.count.sin_pagar, 'terminaron sin pagar'], [sum.count.sin_tarjeta, 'falta la tarjeta'], [sum.count.cancelo, 'cancelaron'], [sum.free, 'códigos libres']].map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('')}</div>
         <div class="grid2">
@@ -724,6 +725,24 @@
         msg.textContent = /format/.test(error.message) ? 'Revisa el código (6 a 40 letras o números) y el ID del descuento (empieza con dsc_).' : /code in use/.test(error.message) ? 'Ese código ya existe para otra cosa: usa otro nombre.' : error.message;
         b.disabled = false;
       }
+      return;
+    }
+    // Rename a partner (owner, 2026-11-30): her row, codes and payouts change together.
+    if (b.dataset.mrenamesave) {
+      const old = b.dataset.mrenamesave, name = card.querySelector('[data-mrename]').value.trim();
+      if (!name) { msg.textContent = 'Escribe el nombre nuevo.'; return; }
+      if (name === old) { msg.textContent = 'El nombre no cambió.'; return; }
+      if (!confirm(`¿Cambiar el nombre «${old}» por «${name}»?`)) return;
+      b.disabled = true;
+      try {
+        const r = await rpc('admin_rename_mentor', { p_old: old, p_new: name });
+        if (!r?.ok) { msg.textContent = r?.reason === 'taken' ? `Ya hay otra afiliada o lista que se llama ${name}.` : r?.reason === 'bad_name' ? 'El nombre debe tener entre 1 y 80 letras.' : 'No se encontró esa afiliada.'; b.disabled = false; return; }
+        mentorFilter.delete(old.toLowerCase());
+        currentMentor = name; // keep her card open while codes and lists reload under the new name
+        await loadAccess();
+        showMentor(name);
+        msg.textContent = `Nombre cambiado: ${name}.`;
+      } catch (error) { msg.textContent = error.message; b.disabled = false; }
       return;
     }
     if (b.dataset.msave) {
