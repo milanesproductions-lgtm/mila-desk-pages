@@ -141,13 +141,28 @@
         <div class="nums"><span><b>${p.visitsToday}</b> hoy</span><span><b>${p.visitsWeek}</b> semana</span><span><b>${p.visitsTotal}</b> total</span></div></div>`).join('')
       : `<div class="empty">${esc(ONLINE_VIEWS[onlineView][2])}</div>`;
   }
+  // Uso de herramientas (owner, 2026-11-30): what ⏱ Tiempo ahorrado counts on her computers and the
+  // videos she sent, from her cloud copy (25.56.0 or newer). Other clicks are not counted yet.
+  // The web admin's copy of mila-core may be older, hence the fallback list (same as MilaCore.TIME_SAVED).
+  const USAGE_KINDS = MilaCore.TIME_SAVED || [['savedMessage', 'Mensajes predeterminados'], ['outreach', 'Mensajes a marcas (también Insistir)'], ['accept', 'Campañas aceptadas'], ['videoSend', 'Videos enviados a campañas'], ['analysis', 'Conversaciones revisadas en el análisis'], ['collab', 'Colaboraciones marcadas'], ['download', 'Videos descargados'], ['pin', 'Pines de Pinterest']];
+  function usageHtml(use) {
+    const counts = use?.counts || {}, rows = USAGE_KINDS.map(([k, label]) => [label, Number(counts[k]) || 0]).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1]);
+    const vids = Number(use?.videos_total) || 0;
+    if (!use || (!rows.length && !vids)) return `<h3>Uso de herramientas</h3><div class="hint">Todavía no hay datos de uso. Se guardan desde la versión 25.56.0, cuando usa Mila.Desk con la sesión iniciada.</div>`;
+    const max = Math.max(1, ...rows.map(([, n]) => n));
+    return `<h3>Uso de herramientas</h3>
+      <div class="od-info">${rows.map(([label, n]) => `<span>${esc(label)}</span><b>${n.toLocaleString('es-DO')} <i style="display:inline-block;vertical-align:middle;height:6px;border-radius:3px;background:var(--o);width:${Math.max(4, Math.round(n / max * 120))}px"></i></b>`).join('')}
+        <span>Videos enviados a campañas (guardados)</span><b>${vids} en total · ${Number(use.videos_week) || 0} en 7 días</b>
+        ${use.since ? `<span>Contando desde</span><b>${esc(date(new Date(Number(use.since)).toISOString()))}</b>` : ''}</div>`;
+  }
   async function openPerson(id) {
     const p = people.find(x => x.user_id === id); if (!p) return;
     const box = $('onlineDetail');
     box.hidden = false;
     box.innerHTML = `<div class="od-box"><div class="empty">Cargando…</div></div>`;
     let d = {};
-    try { d = await rpc('admin_presence_detail', { p_user: id }) || {}; }
+    let use = null;
+    try { [d, use] = await Promise.all([rpc('admin_presence_detail', { p_user: id }), rpc('admin_usage_detail', { p_user: id }).catch(() => null)]); d = d || {}; }
     catch (error) { box.innerHTML = `<div class="od-box"><div class="empty">${esc(error.message)}</div><button type="button" data-odclose>Cerrar</button></div>`; return; }
     const days = Array.isArray(d.days) ? d.days : [], max = Math.max(1, ...days.map(x => Number(x.visits) || 0));
     const mins = m => { m = Number(m) || 0; return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
@@ -165,6 +180,7 @@
       <h3>Últimos 14 días</h3>
       <div class="od-bars">${days.map(x => `<i class="${Number(x.visits) ? '' : 'zero'}" style="height:${Math.round((Number(x.visits) || 0) / max * 100)}%" title="${esc(x.day)}: ${Number(x.visits) || 0} ${Number(x.visits) === 1 ? 'vez' : 'veces'}, ${esc(mins(x.minutes))}"></i>`).join('')}</div>
       <div class="od-days">${days.map(x => `<span>${esc(String(x.day).slice(8, 10))}</span>`).join('')}</div>
+      ${usageHtml(use)}
       <div class="od-info">
         <span>Plan</span><b>${esc(MilaCore.PLAN_LABELS[p.plan])}${until && p.plan !== 'gratis' ? ` · hasta ${esc(date(until))}` : ''}</b>
         ${p.mentor ? `<span>La trajo</span><b>${esc(p.mentor)}</b>` : ''}
