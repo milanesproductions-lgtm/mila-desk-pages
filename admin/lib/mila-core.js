@@ -334,7 +334,7 @@
     "acaKeyDiagnostics","acaConversacionesDetectadas","acaPaginasConversaciones","acaCloudConversationCount","acaCloudLoadedAt",
     "acaCloudRowCount","acaCloudDuplicateRowsHidden",
     "acaUltimaMarcaAbierta","acaUltimaBusqueda","acaCreatorConnectionsUrl","acaSourceUrl","acaApiPhase3Test",
-    "acaFechaInicio","acaFechaFin","acaUltimaMarca","acaHasAnalyzed","acaProcesadas","acaTotalEsperado"
+    "acaFechaInicio","acaFechaFin","acaUltimaMarca","acaHasAnalyzed","acaProcesadas","acaTotalEsperado","milaUsePending"
   ];
 
   // Backup content limited to the current account: other users' scoped caches and
@@ -620,28 +620,94 @@
     return {looks:looks.length,rate,outOf10:rate==null?null:Math.round(rate*10),level};
   }
 
-  // Before and after she changed the title (owner's request 2026-11-27): titles seen in her video
-  // list, with the date Mila.Desk first saw a new one. → new log {aci: {title, changedAt}}.
-  function titleLogUpdate(log,videos,now=Date.now()){
-    const out={...(log&&typeof log==="object"?log:{})};
+  // Before and after she changed the title or the cover (owner's requests 2026-11-27 and 2026-11-30):
+  // what Mila.Desk saw in her video list, the date it first saw a change and, per change, how often
+  // the video showed before (snap) and, once she changes it again, how often it showed after (result).
+  // presence: the looks per «aci|asin» (presenceAdd). → new log {aci: {title, cover, changedAt, before, changes}}.
+  const CHANGE_TEST_DAYS=7, CHANGE_HISTORY=6;
+  const coverId=url=>(String(url||"").match(/\/images\/I\/([A-Za-z0-9+%-]{6,60})/)||[])[1]||"";
+  const statsSnap=st=>({outOf10:st.outOf10,level:st.level,looks:st.looks});
+  function videoLooks(presence,aci){
+    const out=[];
+    for(const [k,l] of Object.entries(isPlainObject(presence)?presence:{})) if(k.startsWith(aci+"|")&&Array.isArray(l)) out.push(...l);
+    return out;
+  }
+  function titleLogUpdate(log,videos,now=Date.now(),presence=null){
+    const out={...(isPlainObject(log)?log:{})};
     for(const v of videos||[]){
-      const title=String(v?.title||"").trim().slice(0,300), aci=String(v?.aci||"");
+      const title=String(v?.title||"").trim().slice(0,300), aci=String(v?.aci||""), cover=coverId(v?.thumb);
       if(!aci||!title) continue;
       const old=out[aci];
-      out[aci]=!old?{title,changedAt:null}:old.title!==title?{title,changedAt:now,before:old.title.slice(0,120)}:old;
+      if(!old){ out[aci]=cover?{title,cover,changedAt:null}:{title,changedAt:null}; continue; }
+      const changes=Array.isArray(old.changes)?[...old.changes]:old.changedAt?[{at:old.changedAt,kind:"title",fromTitle:old.before||""}]:[];
+      const titleChanged=old.title!==title, coverChanged=!!(old.cover&&cover&&old.cover!==cover);
+      if(!titleChanged&&!coverChanged){ if(cover&&!old.cover) out[aci]={...old,cover}; continue; }
+      const looks=videoLooks(presence,aci), last=changes.at(-1);
+      if(last&&!last.result) changes[changes.length-1]={...last,result:statsSnap(presenceStats(looks.filter(s=>Number(s.at)>=Number(last.at)),now))};
+      changes.push({at:now,kind:titleChanged&&coverChanged?"both":titleChanged?"title":"cover",fromTitle:titleChanged?old.title.slice(0,120):"",
+        snap:statsSnap(presenceStats(looks.filter(s=>Number(s.at)<now),now))});
+      out[aci]={title,cover:cover||old.cover,changedAt:now,before:titleChanged?old.title.slice(0,120):old.before,changes:changes.slice(-CHANGE_HISTORY)};
     }
     return out;
+  }
+  // Two copies of the log (two computers): per video, the one that saw the latest change wins.
+  function mergeTitleLog(local,cloud){
+    const last=e=>Math.max(Number(e?.changedAt)||0,...(Array.isArray(e?.changes)?e.changes.map(c=>Number(c?.at)||0):[0]));
+    return keepNewest(newerPerKey(local,cloud,last),1000,last);
+  }
+  // Two copies of the looks: joined per video and product, without repeating a look.
+  function mergePresence(local,cloud,now=Date.now()){
+    const out={...(isPlainObject(cloud)?cloud:{})};
+    for(const [k,l] of Object.entries(isPlainObject(local)?local:{})){
+      const seen=new Set(), all=[...(Array.isArray(out[k])?out[k]:[]),...(Array.isArray(l)?l:[])]
+        .filter(s=>s&&now-Number(s.at)<PRESENCE_DAYS*864e5).sort((a,b)=>a.at-b.at)
+        .filter(s=>{ const id=JSON.stringify(s); if(seen.has(id)) return false; seen.add(id); return true; });
+      out[k]=all.slice(-60);
+    }
+    return keepNewest(out,400,l=>Number(l?.at?.(-1)?.at)||0);
   }
   // Looks before and after a date → {before, after} stats («few» when there are not enough).
   function presenceSplit(list,at,now=Date.now()){
     const l=Array.isArray(list)?list:[];
     return {before:presenceStats(l.filter(s=>Number(s.at)<at),now),after:presenceStats(l.filter(s=>Number(s.at)>=at),now)};
   }
-  function presenceChangeText(split,changedAt,now=Date.now()){
-    if(!split||!changedAt) return "";
-    const days=Math.max(0,Math.floor((now-changedAt)/864e5));
-    const n=st=>st.level==="few"?tr("todavía pocos datos"):tr("{n} de cada 10",{n:st.outOf10});
-    return tr("Cambiaste el título hace {d} días. Antes salía: {before}. Desde el cambio: {after}.",{d:days,before:n(split.before),after:n(split.after)});
+  const shortDay=at=>new Date(at).toLocaleDateString(root.MilaI18n?.locale?.()||"es-DO",{day:"numeric",month:"long"});
+  const changeWhat=kind=>({title:tr("el título"),cover:tr("la portada"),both:tr("el título y la portada")}[kind]||tr("el título"));
+  const outOf=st=>!st||st.level==="few"||st.outOf10==null?null:Number(st.outOf10);
+  // 🩺 Did her last change work? (owner's request 2026-11-30): for 7 days the change is «en prueba»
+  // (Amazon reviews it and needs a few days to show it again); then before vs after, and what to try next.
+  function videoChangeStatus(entry,looks,now=Date.now()){
+    const ch=Array.isArray(entry?.changes)&&entry.changes.length?entry.changes.at(-1):entry?.changedAt?{at:entry.changedAt,kind:"title",fromTitle:entry.before||""}:null;
+    if(!ch) return null;
+    const at=Number(ch.at), until=at+CHANGE_TEST_DAYS*864e5, what=changeWhat(ch.kind), l=Array.isArray(looks)?looks:[];
+    const before=ch.snap||statsSnap(presenceStats(l.filter(s=>Number(s.at)<at),now)), after=statsSnap(presenceStats(l.filter(s=>Number(s.at)>=at),now));
+    const base={kind:ch.kind,at,until,fromTitle:ch.fromTitle||"",before,after};
+    if(now<until) return {...base,phase:"testing",verdict:"testing",text:tr("Cambiaste {what} el {date}. Amazon puede tardar unos días en revisarlo y volver a mostrarlo: el resultado estará listo el {until}. Mientras tanto, no lo cambies otra vez.",{what,date:shortDay(at),until:shortDay(until)})};
+    const b=outOf(before), a=outOf(after);
+    const next={title:tr("Para probar otra vez, cambia ahora la portada y deja el título."),cover:tr("Para probar otra vez, cambia ahora el título y deja la portada."),
+      both:tr("Para probar otra vez, usa una portada donde el producto se vea claro y un título que diga qué es y para quién.")}[ch.kind]||"";
+    let verdict, text;
+    if(a==null){ verdict="unknown"; text=tr("Ya pasaron 7 días desde que cambiaste {what}, pero hay pocas revisiones desde entonces. Toca «Revisar a fondo» para saber si funcionó.",{what}); }
+    else if(b!=null&&b-a>=2){ verdict="worse"; text=tr("Desde que cambiaste {what} sale menos: antes {b} de cada 10 visitas, ahora {a}.",{what,a,b})+" "+(ch.fromTitle?tr("Puedes volver al título anterior: «{old}».",{old:ch.fromTitle}):tr("Puedes volver a la portada anterior o probar otra.")); }
+    else if(after.level==="strong"){ verdict="better"; text=b!=null&&a>b?tr("El cambio de {what} funcionó: antes salía {b} de cada 10 visitas, ahora {a}. Déjalo así.",{what,a,b}):tr("Desde que cambiaste {what} sale {a} de cada 10 visitas: está bien, déjalo así.",{what,a}); }
+    else if(b!=null&&a-b>=2){ verdict="better"; text=tr("El cambio de {what} ayudó: antes salía {b} de cada 10 visitas, ahora {a}.",{what,a,b})+" "+next; }
+    else { verdict="same"; text=tr("Cambiaste {what} y sigue saliendo poco: {a} de cada 10 visitas.",{what,a})+" "+next; }
+    return {...base,phase:"done",verdict,text};
+  }
+  // Earlier changes of a video, one line: «el título, 27 de noviembre (mejoró) · …».
+  function videoChangeHistory(entry){
+    const list=Array.isArray(entry?.changes)?entry.changes.slice(0,-1):[];
+    if(!list.length) return "";
+    const word=c=>{ const b=outOf(c.snap), a=outOf(c.result); if(a==null) return tr("sin datos");
+      return b!=null&&a-b>=2?tr("mejoró"):b!=null&&b-a>=2?tr("empeoró"):c.result.level==="strong"?tr("salía bien"):tr("sin cambio"); };
+    return tr("Cambios anteriores: {list}.",{list:list.map(c=>`${changeWhat(c.kind)}, ${shortDay(Number(c.at))} (${word(c)})`).join(" · ")});
+  }
+  // Videos whose result is ready this week (test over less than 7 days ago), for the notices.
+  function videoChangesReady(log,now=Date.now()){
+    return Object.values(isPlainObject(log)?log:{}).filter(e=>{
+      const at=Number(Array.isArray(e?.changes)&&e.changes.length?e.changes.at(-1).at:e?.changedAt)||0, until=at+CHANGE_TEST_DAYS*864e5;
+      return at&&now>=until&&now-until<7*864e5;
+    }).length;
   }
   function presenceText(st){
     if(!st) return "";
@@ -1159,7 +1225,7 @@
   // On/off switches for what Mila.Desk draws on Amazon (Configuración → Funciones en
   // Amazon, owner's request 2026-11-10). Saved in this browser as milaFeatures; a
   // missing or unknown value means on. Turning one off removes the panel, never data.
-  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis"];
+  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis"];
   function normalizeFeatures(raw){
     const out={};
     for(const key of FEATURE_SWITCHES) out[key]=!(raw&&typeof raw==="object"&&raw[key]===false);
@@ -1264,7 +1330,12 @@
     const add=(area,level,text)=>items.push({area,level,text});
     const age=Number(video.created)>0?Math.max(0,Math.floor((now-Number(video.created))/864e5)):null;
     const state=String(video.state||"").toUpperCase();
-    const FIX=tr("Cambia la portada o el título: es lo que puedes cambiar en Amazon sin volver a subir el video, y Amazon vuelve a mostrarlo si mejora.");
+    // Her last title or cover change (videoChangeStatus): while it is «en prueba» nothing asks her to change again.
+    const change=Object.values(placements||{}).find(p=>p&&p.change&&typeof p.change==="object")?.change||video.change||null;
+    const testing=change?.phase==="testing";
+    const FIX=testing?tr("Ya hiciste un cambio: espera el resultado antes de cambiar otra cosa."):tr("Cambia la portada o el título: es lo que puedes cambiar en Amazon sin volver a subir el video, y Amazon vuelve a mostrarlo si mejora.");
+    if(change) add("Cambios",change.verdict==="better"?"bien":change.verdict==="same"||change.verdict==="worse"?"leve":"nota",change.text);
+    if(video.changeHistory) add("Cambios","nota",video.changeHistory);
     if(state&&state!=="LIVE"){
       red=true;
       const why=(video.rejection||[]).join(", ");
@@ -1282,12 +1353,11 @@
       if(p===undefined){ waiting=true; continue; }
       if(!p) continue;
       const who=asins.length>1?asin+": ":"";
-      if(p.change) add("Título","nota",who+p.change);
       if(p.listed===false){ add("Ubicación","leve",tr("{who}Amazon no encontró la página de este producto.",{who})); continue; }
       if(p.topIndex||p.carouselIndex){
         placed++; checked++;
         const st=p.presence;
-        if(st&&(st.level==="weak"||st.level==="intermittent")) add("Ubicación","leve",who+presenceText(st)+" "+tr("Un título o una portada mejores pueden ayudar a que salga más seguido."));
+        if(st&&(st.level==="weak"||st.level==="intermittent")) add("Ubicación","leve",who+presenceText(st)+" "+(testing?FIX:tr("Un título o una portada mejores pueden ayudar a que salga más seguido.")));
         const extra=(st&&(st.level==="strong"||st.level==="few")?" "+presenceText(st):"");
         add("Ubicación","bien",(p.topIndex&&p.carouselIndex?tr("{who}Se muestra en la galería de arriba y en el carrusel.",{who})
           :p.topIndex?tr("{who}Se muestra en la galería de arriba.",{who}):tr("{who}Se muestra en el carrusel de videos.",{who}))+extra);
@@ -1545,6 +1615,53 @@
     }
     return [...byBrand.values()];
   }
+  // 🔎 Buscar campañas (buscar.html, owner's request 2026-11-30): one row per campaign from
+  // campaign/search, full or not, with its slots and whether the creator already accepted it.
+  function campaignFilterRows(raw,joinedIds=new Set()){
+    const out=[], seen=new Set();
+    for(const c of campaignSearchRows(raw)){
+      const id=String(c?.campaignId||""), brand=String(c?.brandName||"").trim().replace(/\s+/g," ");
+      if(!/^[A-Za-z0-9._:-]{1,80}$/.test(id) || !brand || seen.has(id)) continue;
+      seen.add(id);
+      const accepted=Math.max(0,Number(c.numberOfCreatorsAccepted)||0), required=Math.max(0,Number(c.numberOfCreatorsRequired)||0);
+      out.push({campaignId:id,brand:brand.slice(0,100),brandKey:normalizeBrand(brand),name:String(c.campaignName||"").slice(0,200),
+        asin:asinList(c.campaignAsins)[0]||"",ratePercent:Number(c.commissionPercentage)||0,accepted,required,
+        // Amazon's search list often counts one creator less than the campaign itself: a campaign with
+        // 1 free slot is almost always full when opened (owner, 2026-11-30), so it counts as full.
+        free:required>0?Math.max(0,required-accepted):null,full:!!c.fullyClaimed||(required>0&&accepted>=required-1),
+        oneLeft:!c.fullyClaimed&&required>0&&accepted===required-1,
+        joined:joinedIds.has(id),providingSample:!!c.providingSample,
+        end:epochOrNull(c.actualEndDateTimeInEpochMills||c.scheduledEndDateTimeInEpochMills)});
+    }
+    return out;
+  }
+  // Filters and order of Buscar campañas. Open campaigns first, then the accepted ones, then the full ones.
+  function campaignFilterView(rows,o={},now=Date.now()){
+    const day=864e5, n=v=>Math.max(0,Number(v)||0);
+    const list=(rows||[]).filter(r=>
+      r.required>=n(o.minSlots) && (!n(o.minFree)||(r.free!=null&&r.free>=n(o.minFree))) && r.ratePercent>=n(o.minRate) &&
+      !(o.hideFull&&r.full&&!r.joined) && !(o.hideJoined&&r.joined) && !(o.hideBlocked&&r.blocked) &&
+      !(o.onlyCollab&&!r.collab) && !(o.samplesOnly&&!r.providingSample) &&
+      (!n(o.endDays)||(r.end>=now&&r.end-now<=n(o.endDays)*day)));
+    const group=r=>r.joined?1:r.full?2:0;
+    const by={slots:(a,b)=>b.required-a.required,free:(a,b)=>(b.free??-1)-(a.free??-1),end:(a,b)=>(a.end||9e15)-(b.end||9e15)}[o.sort]||((a,b)=>b.ratePercent-a.ratePercent);
+    return list.sort((a,b)=>group(a)-group(b)||by(a,b)||b.ratePercent-a.ratePercent||a.brand.localeCompare(b.brand));
+  }
+  // Several campaigns of the same product (some brands open many for one product), owner's request
+  // 2026-11-30: one row per product. Same product = same brand and same ASIN, or same brand and the same
+  // product title (often the same product in another color or size). The list comes already filtered
+  // and sorted, so each product's first campaign is its best one.
+  function campaignProductGroups(list){
+    const groups=[], byKey=new Map();
+    const titleKey=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
+    for(const r of list||[]){
+      const keys=[r.asin&&`${r.brandKey}|a|${r.asin}`, titleKey(r.productTitle).length>=12&&`${r.brandKey}|t|${titleKey(r.productTitle)}`].filter(Boolean);
+      const g=keys.map(k=>byKey.get(k)).find(Boolean);
+      if(g) g.more.push(r); else { const ng={lead:r,more:[]}; groups.push(ng); keys.forEach(k=>byKey.set(k,ng)); continue; }
+      keys.forEach(k=>byKey.has(k)||byKey.set(k,g));
+    }
+    return groups;
+  }
   // 🖼️ Product photo and title for each brand in Mensajes a marcas (owner's request 2026-11-26).
   // Same request Amazon's own opportunities page sends to /connect/api/collaboration/asin/info,
   // seen read-only on 2026-11-26: {asinsByMarketplaceId:{<marketplace>:[asins]}, storeId, locale}.
@@ -1600,7 +1717,7 @@
     const call=lang==="en"
       ?(mode==="video"?"Watch the video and tap the pin to see it on Amazon. 🛒":"Tap the pin to see it on Amazon. 🛒")
       :(mode==="video"?"Mira el video y toca el pin para verlo en Amazon. 🛒":"Toca el pin para verlo en Amazon. 🛒");
-    const disclosure=lang==="en"?"As an Amazon Associate I earn from qualifying purchases.":"Como afiliada de Amazon, gano con las compras que califican.";
+    const disclosure=lang==="en"?"As an Amazon Associate I earn from qualifying purchases.":"Como afiliado de Amazon, gano con las compras que califican.";
     const v=((Number(variant)||0)%3+3)%3, en=lang==="en";
     const title=[withBrand, en?`${withBrand}: my Amazon find`:`${withBrand}: mi hallazgo de Amazon`, en?`Worth it: ${withBrand}`:`Vale la pena: ${withBrand}`][v];
     const headline=[shortProductName(name,34), en?"My Amazon find":"Mi hallazgo de Amazon", en?"Have you seen this?":"¿Ya lo conocías?"][v];
@@ -1663,6 +1780,61 @@
   // Accepted campaigns with no content yet that one of the creator's videos (newest first)
   // shows the product of (the campaign's ASINs include its variants). Campaigns sent from
   // here (sent: {campaignId: {at}}) stay in the list as sent, never to be sent again.
+  // ⏱ Tiempo ahorrado (owner's request 2026-11-29): each action Mila.Desk does, counted per
+  // account in this browser, times what it takes by hand on Amazon minus what it takes here.
+  // Approximate on purpose: the seconds are estimates the owner approved.
+  // [kind, label, seconds by hand, seconds with Mila.Desk]
+  const TIME_SAVED=[
+    ["savedMessage","Mensajes predeterminados",60,15],
+    ["outreach","Mensajes a marcas (también Insistir)",180,30],
+    ["accept","Campañas aceptadas",120,30],
+    ["videoSend","Videos enviados a campañas",180,30],
+    ["analysis","Conversaciones revisadas en el análisis",20,0],
+    ["collab","Colaboraciones marcadas",30,5],
+    ["download","Videos descargados",120,30],
+    ["pin","Pines de Pinterest",240,60]
+  ];
+  function timeSavedAdd(counts,kind,n=1){
+    if(!TIME_SAVED.some(t=>t[0]===kind)) return counts||{};
+    const add=Math.min(5000,Math.max(0,Math.floor(Number(n)||0)));
+    return {...(counts||{}),[kind]:Math.max(0,Math.floor(Number(counts?.[kind])||0))+add};
+  }
+  // The saved copy is {devices:{<computer>:{counts,since,at}}}; the first version kept one
+  // {counts,since} per computer, read here as that computer's ("local").
+  function timeSavedDevices(doc){
+    if(doc?.devices&&typeof doc.devices==="object") return doc.devices;
+    return doc?.counts?{local:{counts:doc.counts,since:doc.since||null,at:Number(doc.since)||0}}:{};
+  }
+  function timeSavedTotals(doc){
+    let counts={}, since=null;
+    for(const d of Object.values(timeSavedDevices(doc))){
+      for(const [k,n] of Object.entries(d?.counts||{})) counts=timeSavedAdd(counts,k,n);
+      if(d?.since&&(!since||d.since<since)) since=d.since;
+    }
+    return {counts,since};
+  }
+  function timeSavedSummary(counts){
+    const rows=TIME_SAVED.map(([kind,label,manual,mila])=>{
+      const n=Math.max(0,Math.floor(Number(counts?.[kind])||0));
+      return {kind,label,n,manual,mila,saved:(manual-mila)*n};
+    });
+    return {rows,total:rows.reduce((a,r)=>a+r.saved,0)};
+  }
+  // 45 s · 12 min · 3 h 5 min · 2 d 4 h
+  function formatSaved(seconds){
+    const s=Math.max(0,Math.round(Number(seconds)||0));
+    if(s<60) return `${s} s`;
+    const m=Math.round(s/60);
+    if(m<60) return `${m} min`;
+    const h=Math.floor(m/60), mm=m%60;
+    if(h<24) return mm?`${h} h ${mm} min`:`${h} h`;
+    const d=Math.floor(h/24), hh=h%24;
+    return hh?`${d} d ${hh} h`:`${d} d`;
+  }
+  // From any Mila.Desk page or panel: the background adds it to the signed-in account.
+  function timeSavedCount(kind,n=1){
+    try{ const r=chrome.runtime.sendMessage({type:"MILA_TIME_SAVED_ADD",kind,n}); if(r&&r.catch) r.catch(()=>{}); }catch{}
+  }
   function videoSubmissions({videos=[],joined=[],handle="",sent={},now=Date.now()}={}){
     const out=[];
     for(const c of joined||[]){
@@ -1763,8 +1935,8 @@
   // ☁️ Copy in Supabase (user_backups, 25.50.0) of what lived only in this browser. Records
   // that only grow (sends, sales days, products) are always joined, so no browser loses one;
   // lists the creator edits (📌, saved messages, templates) are joined the first time only.
-  const BACKUP_DOCS=Object.freeze(["outreach","follow","saved_messages","templates","sales_days","sales_cc","sales_products","blocked"]);
-  const BACKUP_ALWAYS_MERGE=Object.freeze(["outreach","sales_days","sales_cc","sales_products"]);
+  const BACKUP_DOCS=Object.freeze(["outreach","follow","saved_messages","templates","sales_days","sales_cc","sales_products","blocked","time_saved","video_sent","video_changes","video_presence"]);
+  const BACKUP_ALWAYS_MERGE=Object.freeze(["outreach","sales_days","sales_cc","sales_products","time_saved","video_sent","video_changes","video_presence"]);
   const BACKUP_MAX_BYTES=1900000;
   const isPlainObject=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
   function newerPerKey(a,b,stamp){
@@ -1790,6 +1962,11 @@
     }
     if(doc==="sales_products"){ const seen=v=>Number(v?.seenAt)||0; return {...cloud,...local,products:keepNewest(newerPerKey(local?.products,cloud?.products,seen),SALES_PRODUCTS_MAX,seen)}; }
     if(doc==="blocked") return keepNewest(newerPerKey(local,cloud,at),BLOCKED_LIMIT,at);
+    // Each computer keeps its own counts (summed when shown): the newest copy of each one wins.
+    if(doc==="time_saved") return {devices:newerPerKey(timeSavedDevices(local),timeSavedDevices(cloud),at)};
+    if(doc==="video_sent") return keepNewest(newerPerKey(local,cloud,at),500,at);
+    if(doc==="video_changes") return mergeTitleLog(local,cloud);
+    if(doc==="video_presence") return mergePresence(local,cloud);
     if(doc==="templates") return {...cloud,...Object.fromEntries(Object.entries(local).filter(([,v])=>!empty(v)))};
     return local;
   }
@@ -1832,9 +2009,10 @@
     if((row?.plan==="regalo"||row?.plan==="premium"||row?.plan==="admin")&&running) return "otro_acceso";
     return "sin_pagar";
   }
-  const MENTOR_MONTHS=6, MENTOR_RAFFLE_MIN=5;
-  // A mentor gets 1 year of free Premium from the alliance start; it stays even if the
-  // alliance ends early (alliance document, 2026-11-22; replaces the day-90 / 3-students rule).
+  // Raffle from more than 25 paying students (owner, 2026-11-30; it was 5).
+  const MENTOR_MONTHS=6, MENTOR_RAFFLE_MIN=26;
+  // A mentor gets 1 year of free Premium from the alliance start if the alliance reaches 6 months;
+  // if it ends earlier, Premium ends with it (owner, 2026-11-30; no day-90 / 3-students rule).
   function mentorFreeYearEnd(startedAt){
     const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startedAt||"")); if(!m) return null;
     const d=new Date(Date.UTC(+m[1]+1,+m[2]-1,+m[3]));
@@ -1843,8 +2021,8 @@
   }
   // Counts and reminders for one partner. The alliance (6 months a mentor, 3 an influencer) starts
   // on the first paid charge of one of her students (owner, 2026-11-24), given as firstPaidAt; a
-  // mentor's free Premium year still counts from started_at (the date she joined). Every 2 months
-  // of the alliance with 5+ paying, a mentor gets 1 raffle of 1 free month; influencers have no
+  // mentor's free Premium year still counts from started_at (the date she joined). Every month
+  // of the alliance with 26+ paying, a mentor gets 1 raffle of 1 free month; influencers have no
   // free-year or raffle rules (2026-11-21).
   // «Regalo de Mila.Desk» (kind "mila", 2026-11-24) is the owner's own group: counts only, no alliance rules.
   function mentorSummary({codes=[],students=[],mentor=null,now=Date.now(),kind="mentora",firstPaidAt=null}={}){
@@ -1862,19 +2040,19 @@
       alerts.push({kind:"info",text:`La alianza de ${months} meses empezó el ${firstPaidAt.split("-").reverse().join("/")}, con la primera suscripción pagada.`});
       if(left<=0) alerts.push({kind:"warn",text:`La alianza de ${months} meses ya terminó: renuévala o márcala como terminada.`});
       else if(left<=30) alerts.push({kind:"warn",text:`La alianza termina en ${left} días.`});
-    } else if(kind!=="mila") alerts.push({kind:"info",text:`La alianza de ${months} meses empieza con la primera suscripción pagada de ${influencer?"alguien de su público":"una de sus alumnas"}.`});
+    } else if(kind!=="mila") alerts.push({kind:"info",text:`La alianza de ${months} meses empieza con la primera suscripción pagada de ${influencer?"alguien de su público":"uno de sus alumnos"}.`});
     if(kind==="mentora"){
       const yearEnd=mentorFreeYearEnd(mentor?.started_at);
       alerts.push({kind:"info",text:yearEnd?`Su año de Premium gratis va hasta el ${yearEnd.split("-").reverse().join("/")}.`:"Pon la fecha de inicio para ver hasta cuándo va su año de Premium gratis."});
     }
-    // Raffle (alliance document + owner, 2026-11-23): every 2 months of an active alliance, with 5+
+    // Raffle (owner, 2026-11-30; it was every 2 months): every month of an active alliance, with 26+
     // paying students, 1 raffle among her paying students; the prize is 1 free month that the owner
-    // applies as a 100 % discount. A raffle not done in its 2 months does not carry over.
+    // applies as a 100 % discount. A raffle not done in its month does not carry over.
     if(!influencer&&Number.isFinite(start)&&now>=start&&now<endsAt&&mentor?.active!==false&&count.pagando>=MENTOR_RAFFLE_MIN){
       const s=new Date(start), periodEnd=new Date(start);
       const months=(new Date(now).getFullYear()-s.getFullYear())*12+new Date(now).getMonth()-s.getMonth()-(new Date(now).getDate()<s.getDate()?1:0);
-      periodEnd.setMonth(s.getMonth()+2*(Math.floor(months/2)+1));
-      alerts.push({kind:"ok",text:`Tiene ${count.pagando} alumnas pagando: le toca 1 sorteo de 1 mes gratis antes del ${new Date(Math.min(periodEnd.getTime(),endsAt)-864e5).toLocaleDateString("es-DO")} (no se acumula). Solo entre alumnas que ya pagan.`});
+      periodEnd.setMonth(s.getMonth()+months+1);
+      alerts.push({kind:"ok",text:`Tiene ${count.pagando} alumnos pagando: le toca 1 sorteo de 1 mes gratis antes del ${new Date(Math.min(periodEnd.getTime(),endsAt)-864e5).toLocaleDateString("es-DO")} (no se acumula). Solo entre alumnas que ya pagan.`});
     }
     if(mentor&&mentor.active===false) alerts.unshift({kind:"warn",text:"Alianza marcada como terminada."});
     return {count,codes:(codes||[]).length,used,free:(codes||[]).filter(c=>c?.active&&Number(c?.uses)<Number(c?.max_uses)).length,endsAt,alerts};
@@ -1949,7 +2127,24 @@
   const PRESENCE_EVERY_MIN=3, PRESENCE_ONLINE_MIN=6;
   // One Mila.Desk account = one Amazon account (owner's request 2026-11-28). link is what
   // amazon_link_check() answered; tr translates and fills {handle}. '' when nothing is blocked.
+  // One computer and one person per Chrome (owner's request 2026-11-29).
+  // Supabase's answer when a refresh token's session was closed from another computer.
+  const closedElsewhere=code=>["refresh_token_not_found","session_not_found"].includes(String(code||""));
+  // Signing in to a different account than the last one used in this Chrome.
+  function otherAccountInChrome(lastEmail,email){
+    const a=String(lastEmail||"").trim().toLowerCase(), b=String(email||"").trim().toLowerCase();
+    return !!a&&!!b&&a!==b;
+  }
+  // an•••@gmail.com: enough for the owner of that account to recognize it.
+  function maskEmail(email){
+    const [user,domain]=String(email||"").split("@");
+    return domain?`${user.slice(0,2)}•••@${domain}`:"";
+  }
   function amazonLinkMessage(link,tr=(x,v)=>String(x).replace(/\{(\w+)\}/g,(m,k)=>v?.[k]??m)){
+    const text=amazonLinkText(link,tr);
+    return text?text+" "+tr("Si en esta computadora usan Mila.Desk dos personas, cada una debe tener su propio perfil de Chrome."):"";
+  }
+  function amazonLinkText(link,tr){
     const handle=String(link?.handle||"").trim();
     if(link?.status==="other") return handle
       ?tr("Esta cuenta de Mila.Desk está ligada a otra cuenta de Amazon ({handle}). Entra en Amazon con esa cuenta para usarla. Si cambiaste de cuenta de Amazon, escríbenos a milanes@mila-desk.com.",{handle})
@@ -2005,6 +2200,70 @@
     if(typeof document==="undefined"||!globalThis.chrome?.runtime?.sendMessage) return;
     const ping=()=>{ if(document.hidden) return; try{ Promise.resolve(chrome.runtime.sendMessage({type:"MILA_PRESENCE"})).catch(()=>{}); }catch{} };
     ping(); setInterval(ping,PRESENCE_EVERY_MIN*60000); document.addEventListener("visibilitychange",ping);
+  }
+  // 📊 Usos (owner, 2026-12-01): how many times each part of Mila.Desk is used, per day, for the
+  // admin panel. Only a short name per click («popup:openCreator»); never the time, text or page.
+  // The service worker adds them up and sends them together (MILA_USE, usage_track).
+  const USE_KEY=/^[a-z]{2,12}:[A-Za-z0-9_.-]{1,60}$/;
+  function useKey(group,id){
+    const v=String(id||"").replace(/\.html$/,"").replace(/[^A-Za-z0-9_.-]+/g,"-").replace(/^[-.]+|[-.]+$/g,"").slice(0,60);
+    const k=`${String(group||"")}:${v}`;
+    return v&&USE_KEY.test(k)?k:"";
+  }
+  function useTrack(group,id){
+    const k=useKey(group,id);
+    if(!k||!globalThis.chrome?.runtime?.sendMessage) return;
+    try{ Promise.resolve(chrome.runtime.sendMessage({type:"MILA_USE",tool:k})).catch(()=>{}); }catch{}
+  }
+  // The name of what was clicked on a Mila.Desk page: its id, its tab (data-view / data-area /
+  // data-link / data-online), or '' for clicks that aren't on a button.
+  function usePageName(target){
+    const b=target?.closest?.("button,a,[role=button],summary,select,input[type=checkbox]");
+    if(!b) return "";
+    const d=b.dataset||{};
+    return b.id||(d.view&&"view-"+d.view)||(d.area&&"area-"+d.area)||(d.link&&"link-"+d.link)||(d.online&&"online-"+d.online)||(d.filter&&"filter-"+d.filter)||"";
+  }
+  // Inside Amazon: only what Mila.Desk put on the page (ids and classes «mila-…»), named by its own
+  // id or class, or by the Mila.Desk block around it. '' for Amazon's own buttons.
+  function useAmazonName(target){
+    const b=target?.closest?.("button,a,[role=button],summary,select,input[type=checkbox]");
+    if(!b) return "";
+    const cls=el=>[...(el?.classList||[])].find(c=>/^mila-/.test(c)&&c!=="mila-dk")||"";
+    let own=b.closest('[id^="mila-"],[class*="mila-"]');
+    while(own&&(own===document.documentElement||own===document.body||!(String(own.id).startsWith("mila-")||cls(own)))) own=own.parentElement?.closest('[id^="mila-"],[class*="mila-"]');
+    if(!own) return "";
+    const name=(String(b.id).startsWith("mila-")&&b.id)||cls(b)||(String(own.id).startsWith("mila-")&&own.id)||cls(own);
+    return name.replace(/^mila-/,"");
+  }
+  // Counts clicks on an extension page (group «popup», «kit»…) or, with group «amazon», on Mila.Desk's
+  // pieces inside Amazon («cc» in Creator Connections, «vi» for Video Intelligence).
+  function useWatch(group,prefix=""){
+    if(typeof document==="undefined") return;
+    if(prefix) useTrack(group,prefix);
+    document.addEventListener("click",e=>{
+      if(group!=="amazon"){ const n=usePageName(e.target); if(n) useTrack(group,prefix?prefix+"."+n:n); return; }
+      const n=useAmazonName(e.target); if(!n) return;
+      useTrack(location.hostname.startsWith("affiliate-program")?"cc":/^vi-/.test(n)?"vi":"amazon",n);
+    },true);
+  }
+  // For the admin panel: where a count comes from, and a readable name for it.
+  const USE_GROUPS={popup:"Pop-up",area:"Área de trabajo",kit:"Kit Premium",amazon:"En Amazon",cc:"En Creator Connections",vi:"Video Intelligence"};
+  const USE_NAMES={
+    kit:{campanas:"Campañas de mis videos",mensajes:"Mensajes a marcas",buscar:"Buscar campañas",compras:"Lo que ya compré",hospital:"Hospital de videos",pinterest:"Pinterest",descargar:"Descargar mis videos",kit:"Mi media kit",tienda:"Mi tienda",ventas:"Ventas"},
+    popup:{settingsBtn:"Configuración (tuerca)",openCreator:"Abrir Creator Connections",openStorefront:"Abrir mi storefront",openCreatorHub:"Abrir Creator Hub",openEarnings:"Abrir Ganancias",openArea:"Abrir Área de trabajo",openGuide:"Guía de uso",
+      analyze:"Análisis completo",analyzeUpdate:"Actualizar conversaciones",viewLatest:"Ver resultados",openVideoCampaigns:"Campañas de mis videos",openOutreach:"Mensajes a marcas",openCampaignFilter:"Buscar campañas",
+      openOrders:"Lo que ya compré",openHospital:"Hospital de videos",openDownloads:"Descargar mis videos",openPinterest:"Pinterest",openMediaKit:"Mi media kit",refreshResults:"Actualizar datos",
+      addFreeSample:"Agregar marca a Free Samples",savedMsgAdd:"Agregar mensaje predeterminado",accessBuyMonthly:"Comprar mensual",accessBuyAnnual:"Comprar anual",accessRedeemBtn:"Activar código",
+      exportBackup:"Exportar respaldo",importBackup:"Importar respaldo",tasksShareWhatsapp:"Compartir pendientes por WhatsApp",whatsNewAll:"Novedades",
+      "view-analysis":"Pestaña Analizar","view-results":"Pestaña Resultados","view-collab":"Pestaña Colaboraciones","view-samples":"Pestaña Free Samples","view-tasks":"Pestaña Pendientes","view-kit":"Pestaña Kit de trabajo"},
+    area:{"area-analysis":"Analizar","area-results":"Resultados","area-collab":"Colaboraciones","area-samples":"Free Samples","area-tasks":"Pendientes","area-data":"Configuración (tuerca)",
+      "link-openCreator":"Acceso: Creator Connections","link-openStorefront":"Acceso: Mi storefront","link-openCreatorHub":"Acceso: Creator Hub","link-openEarnings":"Acceso: Ganancias"}
+  };
+  function useLabel(tool){
+    const [g,...rest]=String(tool||"").split(":"), id=rest.join(":");
+    if(g==="kit"){ const [page,...btn]=id.split("."), name=USE_NAMES.kit[page]||page; return btn.length?`${name} · ${btn.join(".")}`:`${name} (abrir)`; }
+    if(g==="area"&&/^area-.+/.test(id)&&!USE_NAMES.area[id]){ const page=id.slice(5).replace(/\.html$/,""); return USE_NAMES.kit[page]||page; }
+    return USE_NAMES[g]?.[id]||id.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[-_]+/g," ");
   }
   // CSV of the payments for the accountant (dates in UTC, amounts in USD).
   function earningsCsv(payments){
@@ -2414,7 +2673,9 @@
   }
 
   // Collaborations from the Messages chat: same brand despite capitals or spaces.
-  const COLLAB_STAGES=["POR RESPONDER","PENDIENTE","PRODUCTO POR RECIBIR","PRODUCTO RECIBIDO","CONTENIDO EN PROCESO","CONTENIDO ENTREGADO","COLABORACIÓN FINALIZADA"];
+  // «Pendiente de disponibilidad» (the brand has no samples now) and «Contactar más adelante»
+  // (write to the brand later) added on the owner's request 2026-11-29.
+  const COLLAB_STAGES=["POR RESPONDER","PENDIENTE","PENDIENTE DE DISPONIBILIDAD","CONTACTAR MÁS ADELANTE","PRODUCTO POR RECIBIR","PRODUCTO RECIBIDO","CONTENIDO EN PROCESO","CONTENIDO ENTREGADO","COLABORACIÓN FINALIZADA"];
   function findCollaborationKey(collaborations,brand){
     const wanted=normalizeBrand(brand);
     return wanted?Object.keys(collaborations||{}).find(name=>normalizeBrand(name)===wanted)||null:null;
@@ -2712,7 +2973,8 @@
   // Amazon gives every new storefront a default handle ("influencer-e8cf5a08") until the
   // creator picks one. For those, the username is the storefront's public name instead
   // (owner's request, 2026-11-13).
-  const isDefaultCreatorHandle=h=>/^influencer-[0-9a-f]{6,12}$/i.test(String(h||"").trim());
+  // Amazon default handles: "influencer-e8cf5a08" and "usereqrd1tq1yv" (seen 2026-11-30).
+  const isDefaultCreatorHandle=h=>/^(influencer-[0-9a-f]{6,12}|user(?=[a-z]*\d)[a-z0-9]{8,12})$/i.test(String(h||"").trim());
   function storefrontNameFromHtml(html){
     const s=String(html||"");
     const decode=v=>v.replace(/\\u([0-9a-f]{4})/gi,(_,x)=>String.fromCharCode(parseInt(x,16))).replace(/&#39;|&#x27;/gi,"'").replace(/&quot;/gi,'"').replace(/&amp;/gi,"&");
@@ -2727,6 +2989,20 @@
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
+    {version:"25.57.0",items:["🔎 Buscar campañas (Kit Premium): encuentra campañas por cupos (más de 100, 500, 1,000…), cupos libres, comisión y fecha de cierre, también las de todas las marcas de Free Samples. Ábrelo con el botón «Buscar campañas» en Creator Connections.",
+      "🌙 Amazon en modo oscuro: enciéndelo en Configuración → Personalización. Amazon y Creator Connections se ven oscuros y las fotos de los productos conservan su color.",
+      "🔆 Modo claro: el Área de trabajo y el Kit Premium siguen la apariencia que elijas (oscuro, claro o automático).",
+      "🩺 Hospital de videos: cuando cambias el título o la portada de un video, Mila.Desk lo sigue durante 7 días y te dice si funcionó.",
+      "📊 Accesos directos nuevos: «Guía de uso» y «Ganancias», que abre tu informe de ganancias de Asociados.",
+      "⚙️ Área de trabajo: Configuración ahora es la tuerca junto al título, y el Kit Premium se ve en dorado.",
+      "🔧 Arreglos: el Kit Premium ya no pide activar Premium por error justo después de actualizar, y los nombres automáticos de Amazon («user…») se cambian por tu nombre del storefront."]},
+    {version:"25.56.0",items:["🖥️ Área de trabajo: todo Mila.Desk en una pestaña grande, con el menú a la izquierda y tus accesos directos a la derecha. Ábrela con «ÁREA DE TRABAJO» en Analizar.",
+      "⏱️ Tiempo ahorrado: abajo a la derecha del área de trabajo ves cuánto tiempo te ha ahorrado Mila.Desk, con el detalle por herramienta. Es un cálculo aproximado.",
+      "🤝 Colaboraciones: dos etapas nuevas, «Pendiente de disponibilidad» y «Contactar más adelante». En el chat de Creator Connections puedes quitar una colaboración con ✕.",
+      "💬 Lista de chats: los botones «Colab» y «Estado» encima de la lista muestran u ocultan la marca de colaboración y la etapa de cada marca.",
+      "📤 Campañas de mis videos: «Enviados hoy» te muestra los videos que enviaste hoy, con la hora y el enlace, en todas tus computadoras.",
+      "🔐 Tu cuenta se usa en una computadora a la vez: al entrar en otra, se cierra la sesión en la anterior.",
+      "🔧 Arreglos: mensajes más claros cuando no hay conexión o no se encuentra tu storefront, y tu cuenta de Amazon se reconoce aunque tengas varias tiendas de Asociados."]},
     {version:"25.55.0",items:["✨ Títulos con IA en Creator Hub: junto a «Título», Mila.Desk te propone 5 títulos de 60 caracteres o menos para tu video, con tu estilo y los datos del producto etiquetado. Para suscripciones pagadas.",
       "🏷️ Etiquetar productos: junto a «Buscar en Amazon» salen tus campañas aceptadas con todos sus productos, y «Usar este ASIN» lo busca por ti.",
       "🩺 Hospital de videos: te dice cuántas veces sale cada video («Sale en X de cada 10 visitas»), marca en amarillo los que salen poco y trae una revisión semanal con IA que te dice qué cambiar primero (para suscripciones pagadas). Ya no muestra borradores.",
@@ -2740,7 +3016,7 @@
       "🔒 Tu cuenta de Mila.Desk queda ligada a tu cuenta de Amazon. Si en este Chrome se abre otra cuenta de Amazon, Premium se pausa hasta que vuelvas a la tuya.",
       "🧰 Kit Premium: si todavía no tienes Premium, te muestra cómo activarlo con un solo botón.",
       "🗑️ Eliminar tu cuenta: primero te pide cancelar tu suscripción en Paddle, para que no se te siga cobrando.",
-      "🔧 Arreglos: el Hospital y el panel de afiliada abren bien, y el análisis completo de conversaciones tiene más espacio para guardarse."]},
+      "🔧 Arreglos: el Hospital y el panel de afiliado abren bien, y el análisis completo de conversaciones tiene más espacio para guardarse."]},
     {version:"25.53.1",items:["🎯 Galería y carrusel más exactos: Amazon muestra solo una parte de los videos en cada visita, así que Mila.Desk ahora revisa varias veces antes de decir que tu video no aparece."]},
     {version:"25.53.0",items:["🩺 Hospital de videos: revisa todos tus videos y te dice cuáles muestra Amazon (en verde) y cuáles no salen ni en la galería ni en el carrusel (en rojo). También te avisa si tu video está en otra variante que la de tu campaña.",
       "🚫 Marcas tachadas: tacha las marcas que no envían muestras o que no responden. Salen tachadas en el Radar y en tus campañas, y nunca reciben mensajes masivos.",
@@ -2784,7 +3060,7 @@
   }
   // The notes keep their leading emoji (it is also the translation key); on screen it is drawn
   // as this line icon (owner's request 2026-11-29: icons instead of emojis). Unknown → "sparkles".
-  const NOTE_ICONS={"✨":"sparkles","🏷️":"tag","🩺":"stethoscope","✉️":"mail","📨":"inbox","🧰":"briefcase","⬇":"download","🎟️":"ticket","💳":"credit-card","🛍️":"shopping-bag","🔒":"lock","🗑️":"trash-2","🔧":"wrench","🎯":"target","🚫":"ban","💡":"lightbulb","🔥":"flame","⏸️":"pause","🪪":"id-card","🤔":"circle-help","📦":"package","🎬":"clapperboard","🎁":"gift","☁️":"cloud","📌":"pin","📤":"upload","📋":"list","✅":"circle-check","🔆":"sun","⚙️":"settings","⭐":"star","👤":"user","🆕":"sparkle","📊":"chart-column","＋":"plus","🎛":"sliders-horizontal","🌐":"globe"};
+  const NOTE_ICONS={"🔎":"search","🌙":"moon","🖥️":"monitor","⏱️":"clock","🤝":"users","💬":"message-square","📤":"upload","🔐":"shield-check","✨":"sparkles","🏷️":"tag","🩺":"stethoscope","✉️":"mail","📨":"inbox","🧰":"briefcase","⬇":"download","🎟️":"ticket","💳":"credit-card","🛍️":"shopping-bag","🔒":"lock","🗑️":"trash-2","🔧":"wrench","🎯":"target","🚫":"ban","💡":"lightbulb","🔥":"flame","⏸️":"pause","🪪":"id-card","🤔":"circle-help","📦":"package","🎬":"clapperboard","🎁":"gift","☁️":"cloud","📌":"pin","📤":"upload","📋":"list","✅":"circle-check","🔆":"sun","⚙️":"settings","⭐":"star","👤":"user","🆕":"sparkle","📊":"chart-column","＋":"plus","🎛":"sliders-horizontal","🌐":"globe"};
   // One note as a card for the Novedades poster (owner's request 2026-11-21): the leading
   // emoji gives the icon and a short part before ":" is the title ("🪪 Media kit: arma…").
   function releaseNoteParts(text){
@@ -2799,7 +3075,7 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,presenceChangeText,titleLogUpdate,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
@@ -2816,8 +3092,8 @@
     mergeDemandObservation,
     toRadarRow,extractRadarRows,mergeRadarRow,radarFromDetailText,formatBudgetShort,normalizeBrand,freeSampleBrandSet,freeSampleCampaignUrl,SAMPLE_CATEGORIES,knownSampleCategories,brandCategoryNodes,sampleCategoryNames,sampleCategoryOptions,matchesSampleCategory,uniqueBrandNames,freeSampleDuplicate,conversationPositionHint,staleViCacheKeys,radarKey,radarStatus,
     SAVED_MESSAGE_LIMITS,ADDRESS_MESSAGE_ID,defaultSavedMessages,normalizeSavedMessages,fillMessageTemplate,savedMessageParts,tooLongParts,
-    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
-    OUTREACH_LIMITS,outreachBrandRows,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
+    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
+    OUTREACH_LIMITS,outreachBrandRows,campaignFilterRows,campaignFilterView,campaignProductGroups,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
     recordScore,siblingsFromHtml,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
     CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
     ORIGIN,ACCESS_PLAN_LABELS,normalizeAccess,describeAccess,accessPlanLabel,profileInitial,identifiedSalesDays,redeemMessage,FEEDBACK_LIMITS,feedbackBrowser,feedbackCheck,feedbackMessage,

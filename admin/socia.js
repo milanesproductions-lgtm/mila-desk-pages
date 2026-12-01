@@ -38,7 +38,7 @@
       });
       if (!res.ok) throw new Error(preview && (res.status === 401 || res.status === 403) ? 'Solo una cuenta de administración puede ver el panel de otra persona.' : `No se pudo cargar tu panel (${res.status}).`);
       data = await res.json();
-      if (!data?.partner) throw new Error(preview ? `No hay ninguna mentora ni influencer llamada «${preview}».` : 'Esta cuenta no está ligada a ninguna mentora ni influencer. Si crees que es un error, escríbenos.');
+      if (!data?.partner) throw new Error(preview ? `No hay ningún mentor ni influencer llamado «${preview}».` : 'Esta cuenta no está ligada a ningún mentor ni influencer. Si crees que es un error, escríbenos.');
       $('previewNote').hidden = !preview;
       if (preview) $('previewNote').textContent = `Vista de administración: así ve su panel ${data.partner.name}. Se actualiza sola cada 2 minutos.`;
       render();
@@ -66,11 +66,11 @@
     // The rate she earns this month so far (mentors only; an influencer earns fixed amounts).
     const r = MilaCore.mentorRateNow({ payments: data.payments, now, name: p.name });
     $('rateNow').hidden = influencer;
-    if (!influencer && r.flat) $('rateNow').innerHTML = 'Ganas el <b>25 %</b> de lo que paga cada alumna con plan mensual, sin importar cuántas sean.';
+    if (!influencer && r.flat) $('rateNow').innerHTML = 'Ganas el <b>25 %</b> de lo que paga cada alumno con plan mensual, sin importar cuántos sean.';
     else if (!influencer) $('rateNow').innerHTML = (r.students
-      ? `Este mes estás ganando el <b>${Math.round(r.rate * 100)} %</b> porque ${r.students === 1 ? 'ya pagó 1 alumna' : `ya pagaron ${r.students} alumnas`} con plan mensual en ${esc(monthName(r.month))}.`
-      : `Este mes todavía no ha pagado ninguna alumna con plan mensual. Con la primera ganas el <b>25 %</b>.`)
-      + (r.next && r.students ? `<small>Con ${r.next.missing} ${r.next.missing === 1 ? 'alumna más' : 'alumnas más'} pagando este mes (${r.next.students} en total) subes al ${Math.round(r.next.rate * 100)} % de todo el mes.</small>` : '')
+      ? `Este mes estás ganando el <b>${Math.round(r.rate * 100)} %</b> porque ${r.students === 1 ? 'ya pagó 1 alumno' : `ya pagaron ${r.students} alumnos`} con plan mensual en ${esc(monthName(r.month))}.`
+      : `Este mes todavía no ha pagado ningún alumno con plan mensual. Con la primera ganas el <b>25 %</b>.`)
+      + (r.next && r.students ? `<small>Con ${r.next.missing} ${r.next.missing === 1 ? 'alumno más' : 'alumnos más'} pagando este mes (${r.next.students} en total) subes al ${Math.round(r.next.rate * 100)} % de todo el mes.</small>` : '')
       + (!r.next ? '<small>Ya estás en el porcentaje más alto.</small>' : '')
       + `<small>Los escalones valen ${r.tieredUntil ? `hasta el ${day(r.tieredUntil + 'T12:00:00')}` : 'durante 6 meses desde la primera suscripción pagada'}; después ganas el 25 % fijo.</small>`;
     const c = MilaCore.mentorCommissions({ payments: data.payments, payouts: data.payouts, now, kind: p.kind, name: p.name });
@@ -90,16 +90,16 @@
     $('rules').innerHTML = (influencer
       ? ['Ganas 5 USD por cada persona que pague su primer mes con tu código, o 15 USD si paga el plan anual (una sola vez por persona).',
         'Mientras la persona está en sus días de prueba no hay comisión.']
-      : [r.flat ? 'Alumnas con plan mensual: el 25 % fijo de lo que paga cada una.'
-        : 'Alumnas con plan mensual: del 25 % al 40 % de lo que paga, según cuántas pagan en el mes (1–25: 25 %, 26–50: 30 %, 51–99: 35 %, 100+: 40 %), durante tus primeros 6 meses; después, 25 % fijo.',
-        'Alumnas con plan anual: 25 USD fijos cada año que pagan (no cuentan para subir el porcentaje).'])
+      : [r.flat ? 'Alumnos con plan mensual: el 25 % fijo de lo que paga cada uno.'
+        : 'Alumnos con plan mensual: del 25 % al 40 % de lo que paga, según cuántos pagan en el mes (1–25: 25 %, 26–50: 30 %, 51–99: 35 %, 100+: 40 %), durante tus primeros 6 meses; después, 25 % fijo.',
+        'Alumnos con plan anual: 25 USD fijos cada año que pagan (no cuentan para subir el porcentaje).'])
       .concat(['Cada pago cuenta 30 días después de cobrado, si no hubo reembolso ni reclamo.', 'Si un pago se reembolsa después de pagarte, se descuenta del siguiente pago.'])
       .map(t => `<li>${esc(t)}</li>`).join('');
 
     // Waiting payments.
     const names = new Map((data.students || []).map(s => [s.id, s.username || 'Sin usuario']));
-    $('pending').innerHTML = c.pending.length ? `<div class="tablewrap"><table><thead><tr><th>Alumna</th><th>Tipo</th><th>Pagó el</th><th>Se libera el</th><th>Comisión aprox.</th></tr></thead><tbody>${
-      c.pending.slice().sort((a, b) => Date.parse(a.releaseAt) - Date.parse(b.releaseAt)).map(x => `<tr><td>${esc(names.get(x.user_id) || 'Alumna')}</td><td>${TYPE[x.type]}</td><td class="small">${day(x.occurred_at)}</td><td>${day(x.releaseAt)}</td><td><b>${usd(x.estimateCents)}</b>${x.type === 'mensual' ? ' <span class="small">(mínimo)</span>' : ''}</td></tr>`).join('')
+    $('pending').innerHTML = c.pending.length ? `<div class="tablewrap"><table><thead><tr><th>Alumno</th><th>Tipo</th><th>Pagó el</th><th>Se libera el</th><th>Comisión aprox.</th></tr></thead><tbody>${
+      c.pending.slice().sort((a, b) => Date.parse(a.releaseAt) - Date.parse(b.releaseAt)).map(x => `<tr><td>${esc(names.get(x.user_id) || 'Alumno')}</td><td>${TYPE[x.type]}</td><td class="small">${day(x.occurred_at)}</td><td>${day(x.releaseAt)}</td><td><b>${usd(x.estimateCents)}</b>${x.type === 'mensual' ? ' <span class="small">(mínimo)</span>' : ''}</td></tr>`).join('')
     }</tbody></table></div>` : '<div class="empty">No hay pagos esperando.</div>';
 
     // Months.
@@ -181,7 +181,7 @@
       const item = (data.codes || []).find(x => x.code === code);
       if (item) item.sent_at = send ? new Date().toISOString() : null;
       render();
-      $('copyMsg').textContent = `${unsend ? `${code} está disponible otra vez.` : `Copiado: ${code}. Quedó tachado al final de la lista.`} (Vista de administración: solo en tu pantalla, a ella no le cambia nada.)`;
+      $('copyMsg').textContent = `${unsend ? `${code} está disponible otra vez.` : `Copiado: ${code}. Quedó tachado al final de la lista.`} (Vista de administración: solo en tu pantalla, a esa persona no le cambia nada.)`;
       return;
     }
     if (code && (send || unsend)) {

@@ -81,6 +81,7 @@ button .mi,a .mi{margin-right:2px}
 .person .nums{display:flex;gap:14px;color:var(--m);font-size:12px;white-space:nowrap}.person .nums b{color:var(--w)}
 .od{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}
 .od .od-box{width:100%;max-width:640px;max-height:92vh;overflow-y:auto;background:var(--b2);border:1px solid var(--l);border-radius:16px;padding:20px}
+.od-tabs{display:flex;gap:6px;margin:12px 0 4px}.od-tabs button{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:9px;border:1px solid var(--l);background:none;color:var(--m);font:inherit;font-weight:800;cursor:pointer}.od-tabs button.on{background:rgba(255,88,0,.14);border-color:rgba(255,88,0,.45);color:var(--w)}.od-tabs .mi{width:16px;height:16px}
 .od-bars{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;align-items:end;height:90px;margin:8px 0 4px}
 .od-bars i{display:block;background:var(--o);border-radius:4px 4px 0 0;min-height:3px}.od-bars i.zero{background:#2a2a2a}
 .od-days{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;color:var(--m);font-size:10px;text-align:center}
@@ -152,7 +153,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <a href="#enlinea" data-sec="enlinea"><span class="ico"><i data-icon="activity"></i></span>En línea <span id="onlineBadge" class="tag ok" hidden></span></a>
   <a href="#registros" data-sec="registros"><span class="ico"><i data-icon="user-plus"></i></span>Registros</a>
   <a href="#accesos" data-sec="accesos"><span class="ico"><i data-icon="key-round"></i></span>Accesos</a>
-  <a href="#mentoras" data-sec="mentoras"><span class="ico"><i data-icon="users"></i></span>Afiliadas</a>
+  <a href="#mentoras" data-sec="mentoras"><span class="ico"><i data-icon="users"></i></span>Afiliados</a>
   <a href="#muestras" data-sec="muestras"><span class="ico"><i data-icon="package"></i></span>Free Samples</a>
   <a href="#kits" data-sec="kits"><span class="ico"><i data-icon="id-card"></i></span>Media kits <span id="kitBadge" class="tag warn" hidden></span></a>
   <a href="#sugerencias" data-sec="sugerencias"><span class="ico"><i data-icon="message-square"></i></span>Sugerencias <span id="feedbackNewBadge" class="tag warn" hidden></span></a>
@@ -194,14 +195,14 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
       <div class="row"><input id="grantWho" maxlength="120" placeholder="Correo o usuario de creador" style="flex:1;min-width:200px"><label class="hint">Hasta <input id="grantUntil" type="date"></label><button id="grantBtn" class="primary" type="button">Dar acceso</button></div>
       <div class="hint">Deja la fecha vacía para que no tenga fin. Usa el correo si dos cuentas tienen el mismo usuario.</div>
       <h3 style="margin-top:18px">Códigos</h3>
-      <div class="row"><input id="codeLabel" maxlength="80" placeholder="Nombre (por ejemplo, la mentora)" style="flex:1;min-width:180px"></div>
+      <div class="row"><input id="codeLabel" maxlength="80" placeholder="Nombre (por ejemplo, el mentor)" style="flex:1;min-width:180px"></div>
       <div class="row" style="margin-top:8px">
         <label class="hint">Cantidad <input id="codeCount" type="number" min="1" max="300" value="1" style="width:76px"></label>
         <label class="hint">Días de acceso <input id="codeDays" type="number" min="1" max="730" value="30" style="width:76px"></label>
         <label class="hint">Canjear antes del <input id="codeUntil" type="date"></label>
         <button id="codeCreate" class="primary" type="button">＋ Crear código</button>
       </div>
-      <div class="hint">Cada código sirve para una sola persona. Los días empiezan cuando la persona lo canjea. Quien usa un código ya no recibe la prueba gratis normal, y quien ya tuvo acceso gratis (código, prueba o regalo) no puede canjear otro. Los códigos de premio de las mentoras se crean en Mentoras. Deja «Canjear antes del» vacío para que no caduque.</div>
+      <div class="hint">Cada código sirve para una sola persona. Los días empiezan cuando la persona lo canjea. Quien usa un código ya no recibe la prueba gratis normal, y quien ya tuvo acceso gratis (código, prueba o regalo) no puede canjear otro. Los códigos de premio de los mentores se crean en Afiliados. Deja «Canjear antes del» vacío para que no caduque.</div>
       <div id="codeBatch" class="batch" hidden>
         <b id="codeBatchTitle"></b>
         <textarea id="codeBatchList" readonly rows="6"></textarea>
@@ -211,7 +212,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
     </div>
     <div>
       <h3>Quién tiene acceso</h3>
-      <div class="row"><input id="grantSearch" placeholder="Buscar por usuario, correo o mentora" style="flex:1;min-width:200px"></div>
+      <div class="row"><input id="grantSearch" placeholder="Buscar por usuario, correo o mentor" style="flex:1;min-width:200px"></div>
       <details id="grantFold" class="group" style="margin-top:8px"><summary>Ver la lista<small id="grantCount"></small></summary><div id="grantList" class="list"></div></details>
     </div>
   </div>
@@ -219,7 +220,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 </section>
 
 <section id="mentoras">
-  <div class="head"><div><h2>Afiliadas</h2><div class="hint">Una por cada lista de códigos con nombre o creada aquí con su cuenta. Sus alumnos, su cuenta, la alianza de 6 meses, comisiones y más códigos.</div></div><button id="mentorsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
+  <div class="head"><div><h2>Afiliados</h2><div class="hint">Una por cada lista de códigos con nombre o creada aquí con su cuenta. Sus alumnos, su cuenta, la alianza de 6 meses, comisiones y más códigos.</div></div><button id="mentorsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div id="mentorList" class="list"><div class="empty">Cargando…</div></div>
   <div id="mentorMsg" class="msg" role="status"></div>
 </section>
