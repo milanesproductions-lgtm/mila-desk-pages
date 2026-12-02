@@ -1032,12 +1032,47 @@
       $('askStats').innerHTML = [[today.total || 0, 'hoy'], [days.reduce((a, x) => a + (x.total || 0), 0), 'en 14 días'], [d.total || 0, 'guardadas'], [d.unknown || 0, 'Mila no supo']]
         .map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('');
       $('askDays').textContent = days.some(x => x.total) ? 'Por día: ' + days.filter(x => x.total).map(x => `${x.day.slice(8)}/${x.day.slice(5, 7)}: ${x.total}${x.unknown ? ` (${x.unknown} sin respuesta)` : ''}`).join(' · ') : '';
-      const rows = Array.isArray(d.rows) ? d.rows : [];
-      $('askList').innerHTML = rows.length ? rows.map(r => `<div class="fb${r.known ? '' : ' new'}"><div class="fb-top"><div>${r.known ? '<span class="tag ok">Respondió</span>' : '<span class="tag warn">Mila no supo</span>'} <span class="tag">${r.lang === 'en' ? 'Inglés' : 'Español'}</span></div><div class="fb-meta">${esc(date(r.at))}</div></div><div class="fb-text">${esc(r.question)}</div></div>`).join('')
+      const rows = askRows = Array.isArray(d.rows) ? d.rows : [];
+      const fixes = askFixes = Array.isArray(d.fixes) ? d.fixes : [];
+      const lines = t => esc(t).replace(/\n/g, '<br>');
+      $('askFixCount').textContent = ` (${fixes.length})`;
+      $('askFixes').innerHTML = fixes.length ? fixes.map((f, i) => `<div class="fb"><div class="fb-top"><div class="fb-text"><b>${esc(f.question)}</b></div><div class="row"><button type="button" data-fix-edit="${i}">Editar</button><button type="button" class="danger" data-fix-del="${i}">Quitar</button></div></div><div class="fb-text">${lines(f.answer)}</div></div>`).join('')
+        : '<div class="empty">Todavía no corregiste ninguna respuesta.</div>';
+      $('askList').innerHTML = rows.length ? rows.map((r, i) => `<div class="fb${r.known ? '' : ' new'}"><div class="fb-top"><div>${r.known ? '<span class="tag ok">Respondió</span>' : '<span class="tag warn">Mila no supo</span>'} <span class="tag">${r.lang === 'en' ? 'Inglés' : 'Español'}</span></div><div class="row"><span class="fb-meta">${esc(date(r.at))}</span><button type="button" data-fix-q="${i}">Corregir</button></div></div><div class="fb-text">${esc(r.question)}</div>`
+        + (r.answer ? `<details class="ans"><summary>Ver lo que respondió Mila</summary><div class="fb-text">${lines(r.answer)}</div></details>` : '<div class="hint">La respuesta no se guardó (pregunta de antes del 2 de diciembre).</div>') + '</div>').join('')
         : '<div class="empty">Todavía no hay preguntas con este filtro.</div>';
     } catch (error) {
       $('askList').innerHTML = '';
       $('askMsg').textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de «Preguntas a Mila».' : error.message;
+    }
+  }
+  // ✏️ Corregir a Mila (owner, 2026-12-02): the correction is used by the assistant for everyone.
+  let askRows = [], askFixes = [], askFixId = null;
+  function openFix(question, answer, id = null) {
+    askFixId = id; $('askFixQ').value = question || ''; $('askFixA').value = answer || '';
+    $('askFix').hidden = false; $('askFix').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('askFixA').focus();
+  }
+  async function saveFix(e) {
+    e.preventDefault();
+    const button = $('askFix').querySelector('button[type=submit]');
+    button.disabled = true; $('askMsg').textContent = '';
+    try {
+      await rpc('admin_ai_fix_save', { p_question: $('askFixQ').value, p_answer: $('askFixA').value, p_id: askFixId });
+      $('askFix').hidden = true; $('askFixFold').open = true;
+      await loadAsk();
+      $('askMsg').textContent = 'Corrección guardada. Mila ya la usa en la próxima pregunta.';
+    } catch (error) { $('askMsg').textContent = error.message; }
+    finally { button.disabled = false; }
+  }
+  async function askListClick(e) {
+    const q = e.target.closest('[data-fix-q]'), ed = e.target.closest('[data-fix-edit]'), del = e.target.closest('[data-fix-del]');
+    if (q) { const r = askRows[q.dataset.fixQ]; if (r) openFix(r.question, r.answer); }
+    if (ed) { const f = askFixes[ed.dataset.fixEdit]; if (f) openFix(f.question, f.answer, f.id); }
+    if (del) {
+      const f = askFixes[del.dataset.fixDel];
+      if (!f || !confirm('¿Quitar esta corrección? Mila volverá a responder solo con el manual.')) return;
+      try { await rpc('admin_ai_fix_delete', { p_id: f.id }); await loadAsk(); $('askMsg').textContent = 'Corrección quitada.'; }
+      catch (error) { $('askMsg').textContent = error.message; }
     }
   }
   // ── 🧯 Errores (owner, 2026-12-02): what failed in the extension, grouped ──
@@ -1161,6 +1196,10 @@
 
   $('askRefresh').addEventListener('click', loadAsk);
   $('askFilter').addEventListener('change', loadAsk);
+  $('askFix').addEventListener('submit', saveFix);
+  $('askFixCancel').addEventListener('click', () => { $('askFix').hidden = true; });
+  $('askList').addEventListener('click', askListClick);
+  $('askFixes').addEventListener('click', askListClick);
   $('errRefresh').addEventListener('click', loadErrors);
   $('errDays').addEventListener('change', loadErrors);
   $('errList').addEventListener('click', e => { const a = e.target.closest('[data-err-person]'); if (!a) return; e.preventDefault(); if (people.some(p => p.user_id === a.dataset.errPerson)) openPerson(a.dataset.errPerson); else $('errMsg').textContent = 'Esa persona no sale en «En línea» (no ha abierto la extensión en estos días).'; });
