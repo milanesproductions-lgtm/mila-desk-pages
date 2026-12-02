@@ -2763,9 +2763,9 @@
   // 🛍️ Lo que ya compré (beta testers' request, 2026-11-16). The orders page is read in a
   // tab Mila.Desk opens for it (Amazon sends the orders encrypted and the page decrypts them,
   // so they cannot be fetched). Only ASIN, title, image and order date are kept, in memory.
-  const ORDER_FILTERS=["last30","months-3","year-2026","year-2025"];
+  const ORDER_FILTERS=["last30","months-3","year-2026","year-2025","year-2024","year-2023"]; // "all" is read year by year in the service worker
   function ordersPageUrl(filter,page=1){
-    const f=ORDER_FILTERS.includes(filter)?filter:"months-3";
+    const f=ORDER_FILTERS.includes(filter)||/^year-20\d\d$/.test(filter)?filter:"months-3";
     return `https://www.amazon.com/your-orders/orders?timeFilter=${f}${page>1?`&page=${Math.floor(page)}`:""}`;
   }
   // One row per product: the most recent order first, with how many times it was bought.
@@ -3072,9 +3072,25 @@
 
   // 📌 Pinterest shows as «Próximamente» (owner's request 2026-11-26): the button and the Kit bar
   // show it with the tag and the page explains what is coming. false = the tool opens.
+  // 🧯 Errores (owner, 2026-12-02): what failed, cleaned before it leaves the computer. No links
+  // (they can carry tokens), emails, long codes or numbers; extension paths keep only the file name.
+  // Offline and «tab closed» noise is not an error worth reporting (null).
+  const ERROR_NOISE=/Failed to fetch|NetworkError|Load failed|network error|message port closed|Receiving end does not exist|Could not establish connection|Extension context invalidated|The user aborted|AbortError|ResizeObserver loop/i;
+  function cleanError(message){
+    let s=String(message??"").replace(/^(Uncaught\s+)?(\(in promise\)\s*)?/i,"");
+    if(!s.trim()||ERROR_NOISE.test(s)) return null;
+    s=s.replace(/chrome-extension:\/\/[a-p]{32}\/([\w./-]+)/g,"$1")
+      .replace(/\b(?:https?|wss?):\/\/\S+/gi,"[enlace]")
+      .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g,"[correo]")
+      .replace(/\b(?:Bearer\s+|(?:access_token|token|apikey|key|cookie|password)\s*[:=]\s*)\S+/gi,"[dato]")
+      .replace(/[A-Za-z0-9_-]{24,}/g,"[código]")
+      .replace(/\d{5,}/g,"[número]")
+      .replace(/\s+/g," ").trim();
+    return s?s.slice(0,160):null;
+  }
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
-    PINTEREST_SOON,
+    PINTEREST_SOON,cleanError,
     RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,
