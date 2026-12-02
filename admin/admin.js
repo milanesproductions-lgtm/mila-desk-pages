@@ -619,7 +619,7 @@
     } catch (error) { $('earnings').innerHTML = `<div class="empty">${esc(error.status === 404 ? 'Falta aplicar en la base de datos la función de ganancias.' : error.message)}</div>`; }
   }
   // One section at a time, chosen in the menu on the left (owner's request 2026-11-29); Ganancias first.
-  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'sugerencias'];
+  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'preguntas', 'errores', 'sugerencias'];
   let currentSection = '';
   function showSection(id) {
     if (!SECTIONS.includes(id)) id = 'ganancias';
@@ -1022,6 +1022,46 @@
     finally { filling = false; $('fillBtn').disabled = false; }
   }
 
+  // ── 🤖 Preguntas a Mila (owner, 2026-12-02): questions to the assistant, without who asked ──
+  async function loadAsk() {
+    $('askMsg').textContent = '';
+    try {
+      const d = await rpc('admin_ai_questions', { p_only_unknown: $('askFilter').value === 'unknown', p_limit: 300 }) || {};
+      const days = Array.isArray(d.days) ? d.days : [], today = days[days.length - 1] || {};
+      $('askBadge').hidden = !today.unknown; $('askBadge').textContent = today.unknown || '';
+      $('askStats').innerHTML = [[today.total || 0, 'hoy'], [days.reduce((a, x) => a + (x.total || 0), 0), 'en 14 días'], [d.total || 0, 'guardadas'], [d.unknown || 0, 'Mila no supo']]
+        .map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('');
+      $('askDays').textContent = days.some(x => x.total) ? 'Por día: ' + days.filter(x => x.total).map(x => `${x.day.slice(8)}/${x.day.slice(5, 7)}: ${x.total}${x.unknown ? ` (${x.unknown} sin respuesta)` : ''}`).join(' · ') : '';
+      const rows = Array.isArray(d.rows) ? d.rows : [];
+      $('askList').innerHTML = rows.length ? rows.map(r => `<div class="fb${r.known ? '' : ' new'}"><div class="fb-top"><div>${r.known ? '<span class="tag ok">Respondió</span>' : '<span class="tag warn">Mila no supo</span>'} <span class="tag">${r.lang === 'en' ? 'Inglés' : 'Español'}</span></div><div class="fb-meta">${esc(date(r.at))}</div></div><div class="fb-text">${esc(r.question)}</div></div>`).join('')
+        : '<div class="empty">Todavía no hay preguntas con este filtro.</div>';
+    } catch (error) {
+      $('askList').innerHTML = '';
+      $('askMsg').textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de «Preguntas a Mila».' : error.message;
+    }
+  }
+  // ── 🧯 Errores (owner, 2026-12-02): what failed in the extension, grouped ──
+  const ERROR_PLACES = { fondo: 'Segundo plano', analisis: 'Análisis' };
+  const errPlace = p => ERROR_PLACES[p] || (p.startsWith('pagina:') ? 'Página ' + p.slice(7) : p);
+  async function loadErrors() {
+    $('errMsg').textContent = '';
+    try {
+      const rows = await rpc('admin_client_errors', { p_days: Number($('errDays').value) || 7 });
+      const list = Array.isArray(rows) ? rows : [];
+      const people = new Set(list.flatMap(r => (r.users || []).map(u => u.user_id)));
+      $('errBadge').hidden = !list.length; $('errBadge').textContent = list.length || '';
+      $('errStats').innerHTML = [[list.length, 'tipos de error'], [list.reduce((a, r) => a + (r.total || 0), 0), 'veces'], [people.size, 'personas']]
+        .map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('');
+      $('errList').innerHTML = list.length ? list.map(r => `<div class="fb"><div class="fb-top"><div><span class="tag warn">${esc(errPlace(r.place))}</span> <span class="tag">${r.total} ${r.total === 1 ? 'vez' : 'veces'} · ${r.people} ${r.people === 1 ? 'persona' : 'personas'}</span></div><div class="fb-meta">Última: ${esc(date(r.last_at))}</div></div>`
+        + `<div class="fb-text">${esc(r.message)}</div>`
+        + `<div class="fb-meta">${(r.versions || []).length ? 'Versión ' + esc(r.versions.join(', ')) + ' · ' : ''}${(r.users || []).map(u => `<a href="#" data-err-person="${esc(u.user_id)}">${esc(u.username || 'Sin usuario')}</a>`).join(', ')}</div></div>`).join('')
+        : '<div class="empty">No hubo errores en este periodo.</div>';
+    } catch (error) {
+      $('errList').innerHTML = '';
+      $('errMsg').textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de errores.' : error.message;
+    }
+  }
+
   // ── Suggestions and bug reports (25.35.0) ───────────────────────────────────────
   const FEEDBACK_KINDS = { suggestion: 'Sugerencia', bug: 'Error' };
   const FEEDBACK_STATUS = { new: ['Nuevo', 'warn'], seen: ['Visto', ''], resolved: ['Resuelto', 'ok'] };
@@ -1110,7 +1150,7 @@
       $('who').textContent = 'Solo tú ves esta página. Cada acción se comprueba también en la base de datos.';
       $('app').hidden = false; $('sectionsNav').hidden = false; document.body.classList.add('side-on');
       showSection(location.hash.slice(1));
-      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadKits(), loadFeedback(), loadEarnings()]);
+      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors()]);
       setInterval(() => { if (!document.hidden) loadOnline(); }, 60000);
     } catch (error) {
       $('who').textContent = '';
@@ -1119,6 +1159,11 @@
     }
   }
 
+  $('askRefresh').addEventListener('click', loadAsk);
+  $('askFilter').addEventListener('change', loadAsk);
+  $('errRefresh').addEventListener('click', loadErrors);
+  $('errDays').addEventListener('change', loadErrors);
+  $('errList').addEventListener('click', e => { const a = e.target.closest('[data-err-person]'); if (!a) return; e.preventDefault(); if (people.some(p => p.user_id === a.dataset.errPerson)) openPerson(a.dataset.errPerson); else $('errMsg').textContent = 'Esa persona no sale en «En línea» (no ha abierto la extensión en estos días).'; });
   $('signupsRefresh').addEventListener('click', loadSignups);
   $('signupSearch').addEventListener('input', renderSignups);
   $('signupOnlyFree').addEventListener('change', renderSignups);
