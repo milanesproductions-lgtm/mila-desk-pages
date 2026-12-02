@@ -48,7 +48,7 @@ h3{margin:0 0 8px;font-size:13px;color:var(--m);text-transform:uppercase;letter-
 .item .user{margin-top:6px;font-size:12.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.item .user.off{opacity:.55}.item .user button{padding:4px 9px;font-size:11px}
 .batch{display:grid;gap:8px;margin:12px 0;padding:12px;border:1px solid var(--o-border);border-radius:12px;background:#111}
 .batch textarea{width:100%;background:#0b0b0b;color:var(--w);border:1px solid #333;border-radius:9px;padding:9px;font:12.5px/1.5 ui-monospace,Menlo,monospace;resize:vertical}
-.alert{border-radius:9px;padding:8px 11px;margin:8px 0;font-size:13px;background:#1b1b1b;border:1px solid #333}.alert.warn{border-color:#7a4b12;color:#fbbf24}.alert.ok{border-color:#1f6b3a;color:#4ade80}div.mentor .grid2{margin-top:10px}#app.mentor-view>section:not(#mentoras){display:none}#app.mentor-view #mentoras>.head{display:none}div.mentor textarea{width:100%;background:#0b0b0b;color:var(--w);border:1px solid #333;border-radius:9px;padding:9px;font:inherit;font-size:13px;resize:vertical}details.group{background:#111;border:1px solid #262626;border-radius:11px;padding:11px 13px}details.group summary{cursor:pointer;font-weight:800}details.group summary small{color:var(--m);font-weight:600;margin-left:6px}details.group .list{margin-top:8px}
+.alert{border-radius:9px;padding:8px 11px;margin:8px 0;font-size:13px;background:#1b1b1b;border:1px solid #333}.alert.warn{border-color:#7a4b12;color:#fbbf24}.alert.ok{border-color:#1f6b3a;color:#4ade80}div.mentor .grid2{margin-top:10px}#app.mentor-view>section:not(#mentoras){display:none}#app.mentor-view #mentoras>.head{display:none}div.mentor textarea{width:100%;background:#0b0b0b;color:var(--w);border:1px solid #333;border-radius:9px;padding:9px;font:inherit;font-size:13px;resize:vertical}details.group{background:#111;border:1px solid #262626;border-radius:11px;padding:11px 13px}details.group summary{cursor:pointer;font-weight:800}details.group summary small{color:var(--m);font-weight:600;margin-left:6px}details.group .list{margin-top:8px}.fixform{background:#111;border:1px solid var(--o,#ff5800);border-radius:11px;padding:12px 14px;margin:10px 0;display:grid;gap:8px}.fixform h3{margin:0;font-size:15px}.fixform label{display:grid;gap:4px;font-size:12.5px;color:var(--m)}.fixform input,.fixform textarea{width:100%;background:#0b0b0b;color:var(--w);border:1px solid #333;border-radius:9px;padding:9px;font:inherit;font-size:13px;resize:vertical}details.ans{margin-top:6px}details.ans summary{cursor:pointer;color:var(--m);font-size:12.5px}details.ans .fb-text{margin-top:6px;white-space:normal}#askFixFold{margin:10px 0}
 .msg{min-height:18px;font-size:12.5px;color:#ffb37a;margin-top:8px}
 .empty{color:var(--m);padding:18px;text-align:center;font-size:13px}
 .online-list{display:flex;flex-wrap:wrap;gap:8px}.online-list span{background:var(--b3);border:1px solid var(--l);border-radius:999px;padding:6px 12px;font-size:12.5px}.online-list span.on{border-color:rgba(74,222,128,.5)}.online-list small{color:var(--m);margin-left:6px}
@@ -251,10 +251,18 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 </section>
 
 <section id="preguntas">
-  <div class="head"><div><h2>Preguntas a Mila</h2><div class="hint">Lo que le preguntan al asistente, sin saber quién lo preguntó (se quitan correos, enlaces y números). «Mila no supo» es lo que falta en el manual o confunde en la extensión. Se guardan 60 días.</div></div>
+  <div class="head"><div><h2>Preguntas a Mila</h2><div class="hint">Lo que le preguntan al asistente, sin saber quién lo preguntó (se quitan correos, enlaces y números), con lo que respondió Mila. «Mila no supo» es lo que falta en el manual o confunde en la extensión. Si no te gusta una respuesta, pulsa «Corregir». Se guardan 60 días.</div></div>
     <div class="row"><select id="askFilter" aria-label="Filtro"><option value="">Todas</option><option value="unknown">Mila no supo</option></select><button id="askRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
   <div class="stats" id="askStats"></div>
   <div class="hint" id="askDays"></div>
+  <form id="askFix" class="fixform" hidden>
+    <h3>Corregir a Mila</h3>
+    <div class="hint">Escribe cómo debe responder. Desde ahora Mila lo usará con todas las personas que pregunten algo igual o parecido (lo que ya respondió no cambia).</div>
+    <label>Pregunta<input id="askFixQ" maxlength="300" required></label>
+    <label>Respuesta correcta<textarea id="askFixA" rows="7" maxlength="1500" required></textarea></label>
+    <div class="row"><button type="submit" class="primary">Guardar corrección</button><button type="button" id="askFixCancel">Cancelar</button></div>
+  </form>
+  <details id="askFixFold" class="group"><summary>Tus correcciones<small id="askFixCount"></small></summary><div id="askFixes" class="list"></div></details>
   <div id="askList" class="list"><div class="empty">Cargando…</div></div>
   <div id="askMsg" class="msg" role="status"></div>
 </section>
