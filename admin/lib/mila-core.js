@@ -202,6 +202,23 @@
     return {results:out,duplicates};
   }
 
+  // 📉 Less traffic (owner, 2026-12-02): the popup downloaded every conversation each time it
+  // opened. Now, for the same account with results in this browser, it only asks for rows changed
+  // since the newest one it saw (minus a margin for clocks: updated_at is written by each browser),
+  // and does a full download once a day so anything missed is fixed the same day.
+  const CLOUD_FULL_EVERY_MS=24*3600000, CLOUD_DELTA_MARGIN_MS=10*60000;
+  function cloudSyncPlan({sameUser,hasLocal,fullAt,newestAt,now=Date.now()}={}){
+    const full=Date.parse(fullAt||""), newest=Date.parse(newestAt||"");
+    if(!sameUser||!hasLocal||!full||!newest||now-full>=CLOUD_FULL_EVERY_MS||full>now+CLOUD_DELTA_MARGIN_MS) return {full:true,since:null};
+    return {full:false,since:new Date(newest-CLOUD_DELTA_MARGIN_MS).toISOString()};
+  }
+  // The newest updated_at among the rows and the one already known.
+  function newestUpdatedAt(rows,known){
+    let best=Date.parse(known||"")||0;
+    for(const row of rows||[]){ const t=Date.parse(row?.updated_at||"")||0; if(t>best) best=t; }
+    return best?new Date(best).toISOString():null;
+  }
+
   // Build the creator_conversations upsert payload. Columns without a real value are
   // omitted so PostgREST's merge-duplicates never overwrites stored data with null.
   function buildConversationUpsertRow(row, userId){
@@ -332,7 +349,7 @@
     "acaColaboraciones","acaColaboracionesUserId","acaSupabaseSync","acaUltimoErrorSupabase","acaUltimaMarcaSupabase",
     "acaSupabaseSyncFinishedAt","acaApiPaginationAudit","acaApiPaginationSummary","acaApiActorId","acaApiActorName",
     "acaKeyDiagnostics","acaConversacionesDetectadas","acaPaginasConversaciones","acaCloudConversationCount","acaCloudLoadedAt",
-    "acaCloudRowCount","acaCloudDuplicateRowsHidden",
+    "acaCloudRowCount","acaCloudDuplicateRowsHidden","acaCloudFullAt","acaCloudNewestAt",
     "acaUltimaMarcaAbierta","acaUltimaBusqueda","acaCreatorConnectionsUrl","acaSourceUrl","acaApiPhase3Test",
     "acaFechaInicio","acaFechaFin","acaUltimaMarca","acaHasAnalyzed","acaProcesadas","acaTotalEsperado","milaUsePending"
   ];
@@ -3093,7 +3110,7 @@
     PINTEREST_SOON,cleanError,
     RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
-    buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,
+    buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
     buildConversationUpsertRow,shouldSyncResult,isRetryableStatus,retryAsync,paginateConversationIndex,
     dedupeByContextToken,USER_BOUND_LOCAL_KEYS,filterBackupData,filterRestoreData,ACTIVE_ANALYSIS_STATES,
