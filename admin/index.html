@@ -156,6 +156,8 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <a href="#mentoras" data-sec="mentoras"><span class="ico"><i data-icon="users"></i></span>Afiliados</a>
   <a href="#muestras" data-sec="muestras"><span class="ico"><i data-icon="package"></i></span>Free Samples</a>
   <a href="#kits" data-sec="kits"><span class="ico"><i data-icon="id-card"></i></span>Media kits <span id="kitBadge" class="tag warn" hidden></span></a>
+  <a href="#preguntas" data-sec="preguntas"><span class="ico"><i data-icon="bot"></i></span>Preguntas a Mila <span id="askBadge" class="tag warn" hidden></span></a>
+  <a href="#errores" data-sec="errores"><span class="ico"><i data-icon="bug"></i></span>Errores <span id="errBadge" class="tag warn" hidden></span></a>
   <a href="#sugerencias" data-sec="sugerencias"><span class="ico"><i data-icon="message-square"></i></span>Sugerencias <span id="feedbackNewBadge" class="tag warn" hidden></span></a>
 </nav>
 <main>
@@ -246,6 +248,23 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
     <button id="kitsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div id="kitList" class="list"><div class="empty">Cargando…</div></div>
   <div id="kitMsg" class="msg" role="status"></div>
+</section>
+
+<section id="preguntas">
+  <div class="head"><div><h2>Preguntas a Mila</h2><div class="hint">Lo que le preguntan al asistente, sin saber quién lo preguntó (se quitan correos, enlaces y números). «Mila no supo» es lo que falta en el manual o confunde en la extensión. Se guardan 60 días.</div></div>
+    <div class="row"><select id="askFilter" aria-label="Filtro"><option value="">Todas</option><option value="unknown">Mila no supo</option></select><button id="askRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
+  <div class="stats" id="askStats"></div>
+  <div class="hint" id="askDays"></div>
+  <div id="askList" class="list"><div class="empty">Cargando…</div></div>
+  <div id="askMsg" class="msg" role="status"></div>
+</section>
+
+<section id="errores">
+  <div class="head"><div><h2>Errores</h2><div class="hint">Lo que falló en la extensión: en qué parte, el mensaje (limpio, sin datos privados), en qué versión y a quién le pasó. Los iguales se juntan. Toca a una persona para ver su ficha. Se guardan 30 días; llegan desde la próxima versión de la extensión.</div></div>
+    <div class="row"><select id="errDays" aria-label="Periodo"><option value="1">Hoy</option><option value="7" selected>Últimos 7 días</option><option value="30">Últimos 30 días</option></select><button id="errRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
+  <div class="stats" id="errStats"></div>
+  <div id="errList" class="list"><div class="empty">Cargando…</div></div>
+  <div id="errMsg" class="msg" role="status"></div>
 </section>
 
 <section id="sugerencias">
