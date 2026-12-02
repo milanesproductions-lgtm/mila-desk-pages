@@ -157,8 +157,9 @@
         <span>Videos enviados a campañas (guardados)</span><b>${vids} en total · ${Number(use.videos_week) || 0} en 7 días</b>
         ${use.since ? `<span>Contando desde</span><b>${esc(date(new Date(Number(use.since)).toISOString()))}</b>` : ''}</div>`;
   }
-  async function openPerson(id) {
-    const p = people.find(x => x.user_id === id); if (!p) return;
+  async function openPerson(id, tab = '') {
+    const p = people.find(x => x.user_id === id) || MilaCore.onlinePeople({ overview: Array.isArray(presence) ? presence : [], signups, subs: [...subStates.values()], mentors, links: amazonLinks }).find(x => x.user_id === id);
+    if (!p) return;
     const box = $('onlineDetail');
     box.hidden = false;
     box.innerHTML = `<div class="od-box"><div class="empty">Cargando…</div></div>`;
@@ -178,8 +179,9 @@
       : '<button type="button" disabled>Todavía no ha ligado Amazon</button>';
     box.innerHTML = `<div class="od-box" role="dialog" aria-label="Ficha de ${esc(p.username || 'la persona')}">
       <div class="head"><div><h2>${p.online ? '<span class="dot on"></span> ' : ''}${esc(p.username || 'Sin usuario')}</h2><div class="hint">${p.online ? 'En línea ahora' : 'Última vez: ' + esc(agoText(p.at))}</div></div><button type="button" data-odclose>${icon('x')} Cerrar</button></div>
-      <div class="od-tabs"><button type="button" class="on" data-odtab="actividad">${icon('activity')} Actividad</button><button type="button" data-odtab="usos" data-user="${esc(id)}">${icon('chart-column')} Usos</button></div>
+      <div class="od-tabs"><button type="button" class="on" data-odtab="actividad">${icon('activity')} Actividad</button><button type="button" data-odtab="usos" data-user="${esc(id)}">${icon('chart-column')} Usos</button><button type="button" data-odtab="pagos">${icon('banknote')} Pagos</button></div>
       <div data-odpane="usos" hidden><div class="empty">Cargando…</div></div>
+      <div data-odpane="pagos" hidden>${pagosHtml(id, p)}</div>
       <div data-odpane="actividad">
       <div class="stats">${[[d.visits_today, 'veces hoy'], [d.visits_week, 'veces en la semana'], [d.visits_total, 'veces en total'], [mins(d.minutes_today), 'de uso hoy'], [mins(d.minutes_week), 'de uso en la semana']].map(([n, t]) => `<div class="stat"><b>${esc(n ?? 0)}</b><span>${esc(t)}</span></div>`).join('')}</div>
       <h3>Últimos 14 días</h3>
@@ -198,6 +200,31 @@
       </div>
     </div>`;
     personUse = use;
+    if (tab) box.querySelector(`[data-odtab="${tab}"]`)?.click();
+  }
+  // 💳 Pagos (owner, 2026-12-02): from a row of Movimientos, what this person has paid and how she came.
+  function pagosHtml(id, p) {
+    const row = signups.find(r => r.user_id === id), sub = subStates.get(id);
+    const own = (billing?.payments || []).filter(x => x.user_id === id);
+    const t = MilaCore.earningsSummary({ payments: own }).totals;
+    const charges = own.filter(x => x.kind === 'charge' && ['completed', 'paid'].includes(x.status)).sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
+    const first = charges[0]?.occurred_at, last = charges[charges.length - 1]?.occurred_at;
+    const months = first ? Math.max(0, Math.floor((Date.now() - Date.parse(first)) / (30.44 * 864e5))) : 0;
+    // shortcut: monthly or annual guessed from the amount (an annual charge is 100 USD or more); read the product if prices change.
+    const kind = charges.length ? (Number(charges[charges.length - 1].total_cents) >= 10000 ? 'Anual' : 'Mensual') : '';
+    const STATUS = { active: 'Activa, se renueva sola', on_trial: 'En prueba gratis', past_due: 'Pago fallido (Paddle sigue intentando)', canceled: 'Cancelada', paused: 'Pausada' };
+    const how = p.mentor ? `Por ${esc(p.mentor)} (código de socia)` : row?.source === 'codigo_beta' ? 'Con un código' : row?.source === 'admin' ? 'Regalo tuyo' : 'Sola, sin código de socia';
+    return `<div class="stats">${[[usd(t.grossCents), 'pagado en total'], [usd(t.keepCents), 'te llega a ti'], [t.charges, t.charges === 1 ? 'cobro' : 'cobros'], [t.refunds, t.refunds === 1 ? 'reembolso' : 'reembolsos']].map(([n, s]) => `<div class="stat"><b>${esc(n)}</b><span>${esc(s)}</span></div>`).join('')}</div>
+      <div class="od-info">
+        ${row?.email ? `<span>Correo</span><b>${esc(row.email)}</b>` : ''}
+        <span>Se registró</span><b>${esc(date(p.createdAt || row?.created_at))}</b>
+        <span>Cómo llegó</span><b>${how}</b>
+        <span>Suscripción</span><b>${esc(sub ? STATUS[sub.status] || sub.status : 'Nunca se suscribió con tarjeta')}</b>
+        ${kind ? `<span>Plan</span><b>${kind} (según el monto del último cobro)</b>` : ''}
+        ${first ? `<span>Primer cobro</span><b>${esc(date(first))}</b><span>Lleva pagando</span><b>${months < 1 ? 'menos de un mes' : months === 1 ? '1 mes' : months + ' meses'}</b><span>Último cobro</span><b>${esc(date(last))}</b>` : ''}
+        ${sub?.access_until ? `<span>${sub.status === 'active' ? 'Próximo cobro' : 'Premium hasta'}</span><b>${esc(date(sub.access_until))}</b>` : ''}
+      </div>
+      ${own.length ? `<h3>Sus movimientos</h3><div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cobrado</th><th>Te llega</th></tr></thead><tbody>${own.map(x => `<tr><td>${esc(date(x.occurred_at))}</td><td>${x.kind === 'refund' ? '<span class="tag warn">Reembolso</span>' : ['completed', 'paid'].includes(x.status) ? '<span class="tag ok">Cobro</span>' : esc(x.status)}</td><td>${esc(usd(x.total_cents))}</td><td><b>${esc(usd(x.kind === 'refund' ? -Number(x.net_cents || 0) : x.net_cents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="hint" style="margin-top:10px">Todavía no tiene cobros. Los pagos se guardan desde el 16 de noviembre de 2026.</div>'}`;
   }
   // 📊 Usos (owner, 2026-12-01): in the same card, a «Usos» button shows only what she uses, in
   // detail: per day, per part of Mila.Desk and per tool (counts from 25.57.0), and the Tiempo
@@ -714,13 +741,18 @@
         </div>
       </div>
       <div class="eg-card"><h3>Movimientos${shown.length > 60 ? ' (los 60 más recientes)' : ''}</h3>
-        ${shown.length ? `<div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Origen</th><th>Cobrado</th><th>Impuesto</th><th>Paddle</th><th>Te llega</th></tr></thead><tbody>${shown.slice(0, 60).map(p => `<tr><td>${esc(date(p.occurred_at))}</td><td>${p.kind === 'refund' ? '<span class="tag warn">Reembolso</span>' : p.kind === 'charge' ? `<span class="tag ${['completed', 'paid'].includes(p.status) ? 'ok' : ''}">${['completed', 'paid'].includes(p.status) ? 'Cobro' : esc(p.status)}</span>` : esc(p.kind)}</td><td class="small">${esc(p.source || 'Público')}</td><td>${esc(usd(p.total_cents))}</td><td class="small">${esc(usd(p.tax_cents))}</td><td class="small">${esc(usd(p.fee_cents))}</td><td><b>${esc(usd(p.kind === 'refund' ? -Number(p.net_cents || 0) : p.net_cents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay movimientos en este período.</div>'}
+        ${shown.length ? `<div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Tipo</th><th>Origen</th><th>Cobrado</th><th>Impuesto</th><th>Paddle</th><th>Te llega</th></tr></thead><tbody>${shown.slice(0, 60).map(p => `<tr><td>${esc(date(p.occurred_at))}</td><td>${personCell(p.user_id)}</td><td>${p.kind === 'refund' ? '<span class="tag warn">Reembolso</span>' : p.kind === 'charge' ? `<span class="tag ${['completed', 'paid'].includes(p.status) ? 'ok' : ''}">${['completed', 'paid'].includes(p.status) ? 'Cobro' : esc(p.status)}</span>` : esc(p.kind)}</td><td class="small">${esc(p.source || 'Público')}</td><td>${esc(usd(p.total_cents))}</td><td class="small">${esc(usd(p.tax_cents))}</td><td class="small">${esc(usd(p.fee_cents))}</td><td><b>${esc(usd(p.kind === 'refund' ? -Number(p.net_cents || 0) : p.net_cents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay movimientos en este período.</div>'}
       </div>`;
+  }
+  function personCell(id) {
+    const r = id && signups.find(x => x.user_id === id);
+    return r ? `<button type="button" class="eg-person" data-eperson="${esc(id)}" title="Ver su ficha y sus pagos">${esc(r.username || r.email)}</button>` : '<span class="small">—</span>';
   }
   function earningsClick(event) {
     const b = event.target.closest('button');
     if (!b) return;
-    if (b.dataset.period) { earningsPeriod = b.dataset.period; renderEarnings(); }
+    if (b.dataset.eperson) openPerson(b.dataset.eperson, 'pagos');
+    else if (b.dataset.period) { earningsPeriod = b.dataset.period; renderEarnings(); }
     else if (b.dataset.emonth) { earningsPeriod = earningsPeriod === 'm:' + b.dataset.emonth ? 'all' : 'm:' + b.dataset.emonth; renderEarnings(); }
     else if (b.dataset.esource !== undefined) { earningsSource = earningsSource !== null && earningsSource.toLowerCase() === b.dataset.esource.toLowerCase() ? null : b.dataset.esource; renderEarnings(); }
     else if (b.dataset.eclear !== undefined) { earningsSource = null; if (earningsPeriod.startsWith('m:')) earningsPeriod = 'all'; renderEarnings(); }
