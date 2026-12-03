@@ -1837,6 +1837,17 @@
     });
     return {rows,total:rows.reduce((a,r)=>a+r.saved,0)};
   }
+  // 📅 «Lo que Mila.Desk hizo por ti este mes» (owner, 2026-12-02): the counts are totals since the
+  // start, so the first time in each month a copy is kept; in the next month the difference is that
+  // month's summary. Returns what to keep now and the summary to show (null when nothing to show).
+  function monthSummary(snap,counts,month){
+    const keep={month,counts:{...(counts||{})}};
+    if(!snap?.month||!/^\d{4}-\d{2}$/.test(snap.month)||snap.month>=month) return {keep:snap?.month===month?snap:keep,summary:null};
+    const diff={};
+    for(const [k] of TIME_SAVED){ const d=Math.max(0,Math.floor(Number(counts?.[k])||0)-Math.floor(Number(snap.counts?.[k])||0)); if(d) diff[k]=d; }
+    const s=timeSavedSummary(diff);
+    return {keep,summary:s.total>0?{month:snap.month,rows:s.rows.filter(r=>r.n>0).sort((a,b)=>b.saved-a.saved),total:s.total}:null};
+  }
   // 45 s · 12 min · 3 h 5 min · 2 d 4 h
   function formatSaved(seconds){
     const s=Math.max(0,Math.round(Number(seconds)||0));
@@ -3133,7 +3144,7 @@
     mergeDemandObservation,
     toRadarRow,extractRadarRows,mergeRadarRow,radarFromDetailText,formatBudgetShort,normalizeBrand,freeSampleBrandSet,freeSampleCampaignUrl,SAMPLE_CATEGORIES,knownSampleCategories,brandCategoryNodes,sampleCategoryNames,sampleCategoryOptions,matchesSampleCategory,uniqueBrandNames,freeSampleDuplicate,conversationPositionHint,staleViCacheKeys,radarKey,radarStatus,
     SAVED_MESSAGE_LIMITS,ADDRESS_MESSAGE_ID,defaultSavedMessages,normalizeSavedMessages,fillMessageTemplate,savedMessageParts,tooLongParts,
-    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
+    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
     OUTREACH_LIMITS,outreachBrandRows,campaignFilterRows,campaignFilterView,campaignProductGroups,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
     recordScore,siblingsFromHtml,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
     CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
