@@ -715,6 +715,7 @@
         <div class="eg-kpi hero"><span>Tu ganancia real</span><b>${esc(usd(t.realCents))}</b><small>${pct(t.realCents, t.grossCents)} % de lo cobrado, ya sin comisiones</small></div>
         <div class="eg-kpi"><span>Les debes a tus socias</span><b>${esc(usd(t.commissionOwedCents))}</b><small>${esc(usd(t.commissionCents))} ganadas en el período · ${esc(usd(t.commissionPaidCents))} pagadas</small></div>
       </div>
+      ${funnelHtml(range)}
       ${waitCents > 0 ? `<div class="eg-wait">${icon('hourglass')} <span><b>En espera: ${esc(usd(waitCents))}</b> de comisiones que contarán en los próximos 30 días (${waiting.length} ${waiting.length === 1 ? 'cobro' : 'cobros'}; el primero cuenta el ${esc(new Date(nextRelease).toLocaleDateString('es-DO'))}). Todavía no se las debes: si hay un reembolso antes, no cuentan.</span></div>` : ''}
       <div class="eg-card"><h3>Adónde va cada dólar cobrado</h3>
         <div class="eg-stack" id="egStack">${t.grossCents > 0 ? parts.filter(p => p[1] > 0).map(([n, v, c], i) => `<i data-part="${i}" style="flex:${v};background:${c}" title="${esc(n)}: ${esc(usd(v))}"></i>`).join('') : ''}</div>
@@ -747,6 +748,30 @@
   function personCell(id) {
     const r = id && signups.find(x => x.user_id === id);
     return r ? `<button type="button" class="eg-person" data-eperson="${esc(id)}" title="Ver su ficha y sus pagos">${esc(r.username || r.email)}</button>` : '<span class="small">—</span>';
+  }
+  // 🔻 Embudo (owner, 2026-12-02): of the people who signed up in the period, how many got to each step.
+  const funnels = {};
+  async function loadFunnel(key, [from, to]) {
+    funnels[key] = 'loading';
+    try { funnels[key] = await rpc('admin_funnel', { p_from: from ? `${from}-01T00:00:00Z` : null, p_to: to ? `${to}-01T00:00:00Z` : null }); }
+    catch (error) { funnels[key] = { error: error.status === 404 ? 'Falta aplicar en la base de datos la función del embudo.' : error.message }; }
+    renderEarnings();
+  }
+  function funnelHtml(range) {
+    const key = range.join('|'), f = funnels[key];
+    if (f === undefined) loadFunnel(key, range);
+    const head = '<h3>Embudo: de las personas que se registraron en este período</h3>';
+    if (!f || f === 'loading') return `<div class="eg-card">${head}<div class="hint">Cargando…</div></div>`;
+    if (f.error) return `<div class="eg-card">${head}<div class="empty">${esc(f.error)}</div></div>`;
+    const n = k => Number(f[k]) || 0, top = Math.max(1, n('signed_up'));
+    const steps = [['signed_up', 'Se registraron', ''],
+      ...(n('confirmed') < n('signed_up') ? [['confirmed', 'Confirmaron su correo', '']] : []),
+      ['started', 'Empezaron Premium', `${n('with_card')} con tarjeta (prueba de 7 días) · ${n('with_code')} con un código · ${n('gift')} de regalo`],
+      ['paid', 'Pagaron al menos una vez', ''],
+      ['paying', 'Siguen pagando hoy', '']];
+    return `<div class="eg-card">${head}
+      <div class="eg-funnel">${steps.map(([k, label, sub], i) => { const v = n(k), prev = i ? n(steps[i - 1][0]) : v; return `<div><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${v}</b><em>${i ? `${prev ? Math.round(v / prev * 100) : 0} % del paso anterior` : ''}</em><i style="width:${Math.max(2, Math.round(v / top * 100))}%"></i></div>`; }).join('')}</div>
+      <div class="hint">Cuenta a toda la gente (sin filtro de origen) y sin tu cuenta. Quien se registró hace poco puede seguir en su prueba: todavía no ha tenido tiempo de pagar.</div></div>`;
   }
   function earningsClick(event) {
     const b = event.target.closest('button');
@@ -1259,7 +1284,7 @@
   $('accesos').addEventListener('click', e => { if (e.target.closest('#codeList,#grantList') && !e.target.closest('summary')) accessClick(e); });
   $('onlineRefresh').addEventListener('click', loadOnline);
   $('onlineStats').addEventListener('click', e => { const b = e.target.closest('[data-online]'); if (b) { onlineView = b.dataset.online; renderOnline(); } });
-  $('earningsRefresh').addEventListener('click', async () => { await loadMentorPanel(); await loadEarnings(); });
+  $('earningsRefresh').addEventListener('click', async () => { for (const k in funnels) delete funnels[k]; await loadMentorPanel(); await loadEarnings(); });
   $('onlineCard').addEventListener('click', () => showSection('enlinea'));
   $('onlineSearch').addEventListener('input', renderOnline);
   $('onlinePlan').addEventListener('change', renderOnline);
