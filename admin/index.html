@@ -159,6 +159,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <a href="#muestras" data-sec="muestras"><span class="ico"><i data-icon="package"></i></span>Free Samples</a>
   <a href="#kits" data-sec="kits"><span class="ico"><i data-icon="id-card"></i></span>Media kits <span id="kitBadge" class="tag warn" hidden></span></a>
   <a href="#preguntas" data-sec="preguntas"><span class="ico"><i data-icon="bot"></i></span>Preguntas a Mila <span id="askBadge" class="tag warn" hidden></span></a>
+  <a href="#correos" data-sec="correos"><span class="ico"><i data-icon="mail"></i></span>Correos</a>
   <a href="#errores" data-sec="errores"><span class="ico"><i data-icon="bug"></i></span>Errores <span id="errBadge" class="tag warn" hidden></span></a>
   <a href="#sugerencias" data-sec="sugerencias"><span class="ico"><i data-icon="message-square"></i></span>Sugerencias <span id="feedbackNewBadge" class="tag warn" hidden></span></a>
 </nav>
@@ -267,6 +268,16 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <details id="askFixFold" class="group"><summary>Tus correcciones<small id="askFixCount"></small></summary><div id="askFixes" class="list"></div></details>
   <div id="askList" class="list"><div class="empty">Cargando…</div></div>
   <div id="askMsg" class="msg" role="status"></div>
+</section>
+
+<section id="correos">
+  <div class="head"><div><h2>Correos</h2><div class="hint">Los correos automáticos que se enviaron: a quién, cuál y cuándo, y si lo enviaste tú. Toca a una persona para ver su ficha; en su pestaña «Correos» puedes enviarle uno a mano. Si se lo envías tú, el automático ya no se le envía.</div></div>
+    <div class="row"><select id="mailKind" aria-label="Correo"><option value="">Todos los correos</option></select><select id="mailDays" aria-label="Periodo"><option value="7">Últimos 7 días</option><option value="30" selected>Últimos 30 días</option><option value="365">Último año</option></select><button id="mailRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
+  <div class="stats" id="mailStats"></div>
+  <details class="group" style="margin-bottom:10px"><summary>Cuándo se envía cada uno</summary><div class="list" id="mailKinds"></div></details>
+  <div class="row" style="margin-bottom:10px"><input id="mailSearch" placeholder="Buscar por usuario" style="flex:1;min-width:200px"></div>
+  <div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Correo</th><th>Cómo</th></tr></thead><tbody id="mailRows"><tr><td colspan="4" class="empty">Cargando…</td></tr></tbody></table></div>
+  <div id="mailMsg" class="msg" role="status"></div>
 </section>
 
 <section id="errores">
