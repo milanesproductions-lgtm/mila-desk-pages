@@ -179,7 +179,8 @@
       : '<button type="button" disabled>Todavía no ha ligado Amazon</button>';
     box.innerHTML = `<div class="od-box" role="dialog" aria-label="Ficha de ${esc(p.username || 'la persona')}">
       <div class="head"><div><h2>${p.online ? '<span class="dot on"></span> ' : ''}${esc(p.username || 'Sin usuario')}</h2><div class="hint">${p.online ? 'En línea ahora' : 'Última vez: ' + esc(agoText(p.at))}</div></div><button type="button" data-odclose>${icon('x')} Cerrar</button></div>
-      <div class="od-tabs"><button type="button" class="on" data-odtab="actividad">${icon('activity')} Actividad</button><button type="button" data-odtab="usos" data-user="${esc(id)}">${icon('chart-column')} Usos</button><button type="button" data-odtab="pagos">${icon('banknote')} Pagos</button></div>
+      <div class="od-tabs"><button type="button" class="on" data-odtab="actividad">${icon('activity')} Actividad</button><button type="button" data-odtab="usos" data-user="${esc(id)}">${icon('chart-column')} Usos</button><button type="button" data-odtab="pagos">${icon('banknote')} Pagos</button><button type="button" data-odtab="correos" data-user="${esc(id)}">${icon('mail')} Correos</button></div>
+      <div data-odpane="correos" hidden><div class="empty">Cargando…</div></div>
       <div data-odpane="usos" hidden><div class="empty">Cargando…</div></div>
       <div data-odpane="pagos" hidden>${pagosHtml(id, p)}</div>
       <div data-odpane="actividad">
@@ -646,7 +647,7 @@
     } catch (error) { $('earnings').innerHTML = `<div class="empty">${esc(error.status === 404 ? 'Falta aplicar en la base de datos la función de ganancias.' : error.message)}</div>`; }
   }
   // One section at a time, chosen in the menu on the left (owner's request 2026-11-29); Ganancias first.
-  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'preguntas', 'errores', 'sugerencias'];
+  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'preguntas', 'correos', 'errores', 'sugerencias'];
   let currentSection = '';
   function showSection(id) {
     if (!SECTIONS.includes(id)) id = 'ganancias';
@@ -1135,6 +1136,48 @@
   // ── 🧯 Errores (owner, 2026-12-02): what failed in the extension, grouped ──
   const ERROR_PLACES = { fondo: 'Segundo plano', analisis: 'Análisis' };
   const errPlace = p => ERROR_PLACES[p] || (p.startsWith('pagina:') ? 'Página ' + p.slice(7) : p);
+  // ✉️ Correos (owner, 2026-12-03): every automatic email sent, and sending one by hand from a card.
+  const MAIL_KINDS = {
+    invite: ['Invitación a Premium', '2 horas después de registrarse, si no tiene Premium. Una vez.'],
+    card: ['Te falta poner tu tarjeta', '24 horas después de poner un código que pide tarjeta, si no la puso. Una vez.'],
+    results: ['Esto ya lograste con Mila.Desk', 'El día 5 de su Premium (prueba o código), con sus resultados. Una vez.'],
+    reminder: ['¿Ya les escribiste a 100 marcas?', 'Si tiene Premium y lleva 7 días sin abrir Mila.Desk. Como mucho cada 14 días.']
+  };
+  let mailRows = [];
+  const mailName = k => MAIL_KINDS[k]?.[0] || k;
+  async function loadMail() {
+    $('mailMsg').textContent = '';
+    try { const rows = await rpc('admin_email_log', { p_user: null, p_days: Number($('mailDays').value) || 30 }); mailRows = Array.isArray(rows) ? rows : []; renderMail(); }
+    catch (error) { $('mailRows').innerHTML = ''; $('mailMsg').textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de correos.' : error.message; }
+  }
+  function renderMail() {
+    const kind = $('mailKind').value, q = $('mailSearch').value.trim().toLowerCase();
+    const list = mailRows.filter(r => (!kind || r.kind === kind) && (!q || String(r.username || '').toLowerCase().includes(q)));
+    $('mailStats').innerHTML = Object.keys(MAIL_KINDS).map(k => `<div class="stat"><b>${mailRows.filter(r => r.kind === k).length}</b><span>${esc(mailName(k))}</span></div>`).join('');
+    $('mailRows').innerHTML = list.length ? list.slice(0, 500).map(r => `<tr><td>${esc(date(r.sent_at))}</td><td>${r.user_id ? `<button type="button" class="eg-person" data-mailperson="${esc(r.user_id)}">${esc(r.username || 'Sin usuario')}</button>` : '—'}</td><td>${esc(mailName(r.kind))}</td><td>${r.manual ? '<span class="tag ok">Lo enviaste tú</span>' : '<span class="tag">Automático</span>'}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="empty">No se envió ningún correo en este periodo.</td></tr>';
+  }
+  async function sendMail(user, kind) {
+    const c = await connection();
+    const res = await fetch(`${c.url}/functions/v1/engagement-email`, { method: 'POST', headers: { apikey: c.key, Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ admin_send: { user, kind } }) }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (!res?.ok || !data.sent) throw new Error(data.error || 'No se pudo enviar. Comprueba tu conexión.');
+  }
+  // The «Correos» tab of a person's card: what she got and a button for each email.
+  async function showPersonMail(box, id) {
+    const pane = box.querySelector('[data-odpane="correos"]');
+    let rows = [];
+    try { rows = await rpc('admin_email_log', { p_user: id, p_days: 365 }) || []; }
+    catch (error) { pane.innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+    const last = k => rows.find(r => r.kind === k);
+    const recent = rows[0] && Date.now() - Date.parse(rows[0].sent_at) < 864e5;
+    pane.innerHTML = `<h3>Lo que ha recibido</h3>
+      ${rows.length ? `<div class="list">${rows.map(r => `<div class="item"><div><b>${esc(mailName(r.kind))}</b><small>${esc(date(r.sent_at))} · ${r.manual ? 'lo enviaste tú' : 'automático'}</small></div></div>`).join('')}</div>` : '<div class="hint">Todavía no ha recibido ningún correo automático.</div>'}
+      <h3 style="margin-top:14px">Enviarle uno ahora</h3>
+      <div class="hint" style="margin-bottom:8px">Para que no lo marque como spam: no se puede repetir el mismo correo en 3 días ni enviar otro si recibió uno en las últimas 24 horas. Si se lo envías tú, el automático ya no le llega.</div>
+      <div class="list">${Object.entries(MAIL_KINDS).map(([k, [name, when]]) => { const l = last(k), same = l && Date.now() - Date.parse(l.sent_at) < 3 * 864e5; return `<div class="item"><div><b>${esc(name)}</b><small>${esc(when)}${l ? ` Último: ${esc(date(l.sent_at))}.` : ''}</small></div><button type="button" data-mailsend="${k}" data-user="${esc(id)}" ${same || recent ? 'disabled' : ''}>${icon('send')} Enviar</button></div>`; }).join('')}</div>
+      <div class="msg" data-mailmsg role="status"></div>`;
+  }
   async function loadErrors() {
     $('errMsg').textContent = '';
     try {
@@ -1242,7 +1285,7 @@
       $('who').textContent = 'Solo tú ves esta página. Cada acción se comprueba también en la base de datos.';
       $('app').hidden = false; $('sectionsNav').hidden = false; document.body.classList.add('side-on');
       showSection(location.hash.slice(1));
-      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors()]);
+      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors(), loadMail()]);
       setInterval(() => { if (!document.hidden) loadOnline(); }, 60000);
     } catch (error) {
       $('who').textContent = '';
@@ -1292,14 +1335,31 @@
   $('onlineList').addEventListener('keydown', e => { const p = e.target.closest('[data-person]'); if (p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPerson(p.dataset.person); } });
   $('onlineDetail').addEventListener('click', e => {
     if (e.target === $('onlineDetail') || e.target.closest('[data-odclose]')) { $('onlineDetail').hidden = true; return; }
+    const send = e.target.closest('[data-mailsend]');
+    if (send) {
+      const box = $('onlineDetail'), msg = box.querySelector('[data-mailmsg]');
+      if (!confirm(`¿Enviarle ahora «${mailName(send.dataset.mailsend)}»?`)) return;
+      send.disabled = true; msg.textContent = 'Enviando…';
+      sendMail(send.dataset.user, send.dataset.mailsend)
+        .then(async () => { await showPersonMail(box, send.dataset.user); box.querySelector('[data-mailmsg]').textContent = 'Enviado.'; loadMail(); })
+        .catch(error => { send.disabled = false; msg.textContent = error.message; });
+      return;
+    }
     const tab = e.target.closest('[data-odtab]'); if (!tab) return;
     const box = $('onlineDetail');
     for (const b of box.querySelectorAll('[data-odtab]')) b.classList.toggle('on', b === tab);
     for (const pane of box.querySelectorAll('[data-odpane]')) pane.hidden = pane.dataset.odpane !== tab.dataset.odtab;
     if (tab.dataset.odtab === 'usos') showUsos(box, tab.dataset.user);
+    if (tab.dataset.odtab === 'correos') showPersonMail(box, tab.dataset.user);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $('onlineDetail').hidden = true; });
   $('ganancias').addEventListener('click', earningsClick);
+  $('mailKind').innerHTML += Object.entries(MAIL_KINDS).map(([k, [n]]) => `<option value="${k}">${esc(n)}</option>`).join('');
+  $('mailKinds').innerHTML = Object.values(MAIL_KINDS).map(([n, w]) => `<div class="item"><div><b>${esc(n)}</b><small>${esc(w)}</small></div></div>`).join('');
+  for (const id of ['mailKind', 'mailSearch']) $(id).addEventListener('input', renderMail);
+  $('mailDays').addEventListener('change', loadMail);
+  $('mailRefresh').addEventListener('click', loadMail);
+  $('mailRows').addEventListener('click', e => { const b = e.target.closest('[data-mailperson]'); if (b) openPerson(b.dataset.mailperson, 'correos'); });
   $('ganancias').addEventListener('mouseover', earningsHover);
   $('earningsCsv').addEventListener('click', downloadEarningsCsv);
   $('samplesRefresh').addEventListener('click', loadSamples);
