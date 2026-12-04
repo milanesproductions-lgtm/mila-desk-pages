@@ -3345,6 +3345,23 @@
     const ms=Date.parse(iso||""); if(!Number.isFinite(ms))return "";
     return new Intl.DateTimeFormat(locale,{timeZone:MIAMI_TZ,weekday:"long",day:"numeric",month:"long",hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(ms));
   }
+  // 📲 Publicar en redes (2026-12-04): each network's limit, where its upload page is, and whether ManyChat works there.
+  const SOCIAL_NETS={
+    instagram:{name:"Instagram",max:2200,manychat:true,upload:"https://www.instagram.com/"},
+    facebook:{name:"Facebook",max:5000,manychat:true,upload:"https://business.facebook.com/latest/reels_composer"},
+    tiktok:{name:"TikTok",max:4000,manychat:false,upload:"https://www.tiktok.com/tiktokstudio/upload"},
+    pinterest:{name:"Pinterest",max:500,titleMax:100,manychat:false,upload:"https://www.pinterest.com/pin-creation-tool/"}
+  };
+  // The text that goes out on one network: hers, plus (only if missing) the ManyChat line, «link in bio» and the
+  // Associates disclosure Amazon asks for on social media (#CommissionsEarned). Pinterest carries the link itself.
+  function socialText({text="",network="instagram",word="",bio=true,disclose=true,lang="es"}={}){
+    const net=SOCIAL_NETS[network]||SOCIAL_NETS.instagram, es=lang!=="en", out=[String(text).trim()];
+    const w=String(word||"").trim().replace(/["«»]/g,"").slice(0,30).toUpperCase(), has=re=>re.test(out[0]);
+    if(w&&net.manychat){ if(!has(new RegExp("\\b"+w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b","i"))) out.push(es?`Comenta «${w}» y te envío el enlace por mensaje.`:`Comment "${w}" and I'll send you the link.`); }
+    else if(bio&&network!=="pinterest"&&!has(/perfil|\bbio\b|profile/i)) out.push(es?"El enlace está en mi perfil.":"Link in my bio.");
+    if(disclose&&!has(/#CommissionsEarned|#ad\b|#publicidad/i)) out.push("#CommissionsEarned");
+    return out.filter(Boolean).join("\n\n");
+  }
   // The owner's poll on a notice (2026-12-05): her question and 2 to 4 answers, or null (no poll).
   function announcementPoll(p){
     const options=(Array.isArray(p&&p.options)?p.options:[]).map(o=>String(o||"").trim().slice(0,60)).slice(0,4);
@@ -3401,7 +3418,7 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,cleanError,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,

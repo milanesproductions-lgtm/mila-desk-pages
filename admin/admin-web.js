@@ -13,6 +13,8 @@
   let pending = null;
   // The same sign-in serves the partner panel (socia.html), where a mentor enters with her own account.
   const partner = /socia\.html$/.test(location.pathname);
+  // And «Publicar en redes» (2026-12-04), where any creator enters with her Mila.Desk account.
+  const publish = /\/publicar\/?(index\.html)?$/.test(location.pathname);
 
   const store = {
     get() { try { return localStorage.getItem(STORE) || ""; } catch { return ""; } },
@@ -38,7 +40,7 @@
     return new Promise((resolve) => {
       const box = document.createElement("div");
       box.id = "webLogin";
-      box.innerHTML = `<form><h2>${partner ? "Mila.Desk · Tu panel de colaboración" : "Mila.Desk · Administración"}</h2><p>${partner ? "Entra con tu cuenta de Mila.Desk." : "Entra con tu cuenta de administradora."}</p>
+      box.innerHTML = `<form><h2>${publish ? "Mila.Desk · Publicar en redes" : partner ? "Mila.Desk · Tu panel de colaboración" : "Mila.Desk · Administración"}</h2><p>${publish || partner ? "Entra con tu cuenta de Mila.Desk." : "Entra con tu cuenta de administradora."}</p>
         <label>Correo<input type="email" name="email" autocomplete="username" required></label>
         <label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label>
         <button type="submit">Entrar</button><p class="msg" role="status"></p></form>`;

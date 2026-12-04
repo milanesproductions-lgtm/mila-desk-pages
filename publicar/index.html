@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://sbbcjnsyljjdljoihack.supabase.co; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Mila.Desk · Publicar en redes</title>
+<link rel="stylesheet" href="../admin/admin-web.css">
+<link rel="stylesheet" href="publicar.css">
+</head>
+<body>
+<!-- 📲 Publicar en redes, fase 1 (2026-12-04): the video stays in this browser; texts per network with or without AI;
+     «Copiar y abrir» each network and mark it as published. Accounts and history: social_accounts / social_posts. -->
+<header>
+  <div class="logo"><i>M</i>Mila.Desk <small>· Publicar en redes</small></div>
+  <nav class="tabs" role="tablist">
+    <button type="button" class="on" data-view="nuevo">Nueva publicación</button>
+    <button type="button" data-view="hist">Historial</button>
+    <button type="button" data-view="cuentas">Mis cuentas</button>
+  </nav>
+</header>
+
+<main>
+<section class="view on" id="nuevo">
+  <div class="grid">
+    <div class="card">
+      <h2><span class="n">1</span>El video</h2>
+      <p class="hint">No se sube a ningún lado: se queda en tu computadora. Al abrir cada red, lo arrastras ahí.</p>
+      <label class="drop" id="drop"><input type="file" id="file" accept="video/*" hidden><b>Elige tu video</b>o arrástralo aquí</label>
+      <video id="vid" controls playsinline hidden></video>
+      <p class="hint" style="margin-top:8px">¿Está en tu storefront? Descárgalo primero con «Descargar mis videos» en la extensión.</p>
+      <label class="f" for="product">Producto</label>
+      <input type="text" id="product" maxlength="300" placeholder="Por ejemplo: Organizador giratorio de cocina">
+      <label class="f" for="link">Tu enlace del producto (opcional)</label>
+      <input type="text" id="link" maxlength="500" placeholder="Tu enlace de Asociados o de tu storefront">
+      <p class="hint" style="margin-top:6px">Lo usas en Pinterest y en ManyChat.</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">2</span>El texto</h2>
+      <p class="hint">Escríbelo tú o con la IA. Sale igual en todas tus cuentas, salvo en la que personalices.</p>
+      <div class="row">
+        <button type="button" class="btn pri" id="ai">Escribir con IA</button>
+        <select id="lang" aria-label="Idioma"><option value="es">Español</option><option value="en">English</option></select>
+        <span class="count" id="aiMsg" role="status"></span>
+      </div>
+      <label class="f" for="note">Qué quieres destacar (opcional, para la IA)</label>
+      <input type="text" id="note" maxlength="300" placeholder="Por ejemplo: ahorra espacio, lo uso todos los días">
+      <label class="f" for="all">Texto para todas tus cuentas <span class="count" id="cntAll"></span></label>
+      <textarea id="all" rows="6" maxlength="4000" placeholder="Escribe aquí tu texto"></textarea>
+      <div class="opts">
+        <label>Palabra para ManyChat <input type="text" id="word" maxlength="30" placeholder="Ninguna" style="width:110px"></label>
+        <label><input type="checkbox" id="bio" checked> Agregar «El enlace está en mi perfil» donde no haya ManyChat</label>
+        <label><input type="checkbox" id="disclose" checked> Agregar #CommissionsEarned (Amazon pide avisar que ganas comisión)</label>
+      </div>
+      <div class="nets" id="nets"></div>
+      <div id="netBox"></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">3</span>Publícalo</h2>
+      <p class="hint">Por cada cuenta: copia el texto, se abre la red, pegas el texto y subes el video. Luego márcala como publicada.</p>
+      <div id="pub"></div>
+      <div class="tip warn">Publicar y programar solos llegará cuando cada red apruebe a Mila.Desk. Ya lo estamos pidiendo.</div>
+      <div class="msg" id="pubMsg" role="status"></div>
+    </div>
+  </div>
+</section>
+
+<section class="view" id="hist">
+  <div id="histList" class="list"><div class="empty">Cargando…</div></div>
+</section>
+
+<section class="view" id="cuentas">
+  <p class="hint" style="font-size:13.5px">Por ahora solo anotas tus cuentas (el @usuario): no se pide contraseña ni permiso. Cuando cada red apruebe a Mila.Desk, aquí mismo podrás conectarlas para publicar solo.</p>
+  <div class="conn" id="conn"></div>
+</section>
+</main>
+<script src="../admin/admin-web.js"></script>
+<script src="../admin/lib/mila-core.js"></script>
+<script src="publicar.js"></script>
+</body>
+</html>
