@@ -345,7 +345,7 @@
   // Local keys that describe one Mila.Desk account and must not survive a logout.
   const USER_BOUND_LOCAL_KEYS=[
     "acaResultados","acaResultadosUserId","acaHistorialAnalisis","acaUltimoAnalisis","acaUltimoAnalisisGuardadoAt",
-    "acaUltimoAnalisisNube","acaUltimoAnalisisNubeError","acaUltimoAnalisisNubeGuardadoAt","acaAnalysisHistoryCloudLoadedAt",
+    "acaUnreadStop","acaUltimoAnalisisNube","acaUltimoAnalisisNubeError","acaUltimoAnalisisNubeGuardadoAt","acaAnalysisHistoryCloudLoadedAt",
     "acaColaboraciones","acaColaboracionesUserId","acaSupabaseSync","acaUltimoErrorSupabase","acaUltimaMarcaSupabase",
     "acaSupabaseSyncFinishedAt","acaApiPaginationAudit","acaApiPaginationSummary","acaApiActorId","acaApiActorName",
     "acaKeyDiagnostics","acaConversacionesDetectadas","acaPaginasConversaciones","acaCloudConversationCount","acaCloudLoadedAt",
@@ -368,6 +368,43 @@
     return out;
   }
 
+  // VIP brands (owner's request 2026-12-03): brands the creator trusts, marked with a star and
+  // a gold border. Kept in Supabase (vip_brands); this browser's copy is
+  // {userId, brands:{normalized name: shown name}, cloud}, tagged with the owner so another
+  // account on the same Chrome never sees them.
+  const VIP_BRANDS_MAX=500;
+  function vipBrandsFor(stored, userId){
+    const v=stored&&typeof stored==="object"?stored:{};
+    if(!userId||v.userId!==userId||!v.brands||typeof v.brands!=="object") return {};
+    return v.brands;
+  }
+  function setVipBrand(stored, userId, brand, on){
+    if(!userId) throw new Error("no user");
+    const name=String(brand||"").trim().replace(/\s+/g," ").slice(0,200);
+    const key=normalizeBrand(name);
+    if(!key) throw new Error("no brand");
+    const brands={...vipBrandsFor(stored,userId)};
+    if(on){ if(!brands[key]&&Object.keys(brands).length>=VIP_BRANDS_MAX) throw new Error("limit"); brands[key]=name; }
+    else delete brands[key];
+    return {userId,brands};
+  }
+
+  // 📌 Leer después (owner, 2026-12-04): Amazon shows its red dot while a chat's last read time is
+  // older than its last message (checked in Amazon's chat code 2026-12-04) and clears it as soon as
+  // the chat is opened, also by an analysis. → the brands of the chats with the dot, newest first.
+  function unreadChannelBrands(channels){
+    const out=[], seen=new Set(), list=Array.isArray(channels)?channels:[];
+    // Without Amazon's read time in the list (another format) nothing is called unread.
+    if(!list.some(c=>c&&"lastReadMsgTimeStamp" in c)) return out;
+    for(const c of list){
+      const last=Number(c?.lastMsgTimeStamp)||0, read=Number(c?.lastReadMsgTimeStamp)||0;
+      const name=String(c?.actorName||"").trim().replace(/\s+/g," ").slice(0,200), key=normalizeBrand(name);
+      if(!last||read>=last||!key||seen.has(key)) continue;
+      seen.add(key); out.push(name);
+    }
+    return out;
+  }
+
   // Restored backups may not inject another account's scoped data.
   function filterRestoreData(data, currentUserId){
     const out=filterBackupData(data,currentUserId);
@@ -377,6 +414,8 @@
     if(out.acaColaboracionesUserId && out.acaColaboracionesUserId!==currentUserId){
       delete out.acaColaboraciones; delete out.acaColaboracionesUserId;
     }
+    if(out.milaVipBrands && out.milaVipBrands.userId!==currentUserId) delete out.milaVipBrands;
+    if(out.milaReadLater && out.milaReadLater.userId!==currentUserId) delete out.milaReadLater;
     return out;
   }
 
@@ -590,6 +629,18 @@
       if(isProductVideoId(m[1]) && !ids.includes(m[1])) ids.push(m[1]);
     }
     return ids;
+  }
+
+  // Titles of the creator videos on the product page (public, for the AI comparison, owner 2026-12-04).
+  // Each video object has "aciContentId" and then its own "title" (checked live 2026-12-04).
+  function extractVideoTitles(html){
+    const h=String(html||""), out={}, ms=[...h.matchAll(/"aciContentId"\s*:\s*"([^"]+)"/gi)];
+    ms.forEach((m,i)=>{
+      const end=Math.min(i+1<ms.length?ms[i+1].index:h.length,m.index+2500);
+      const t=(h.slice(m.index,end).match(/"title"\s*:\s*"((?:[^"\\]|\\.){3,200})"/)||[])[1];
+      if(t&&isCreatorVideoId(m[1])&&!out[m[1]]) out[m[1]]=t.replace(/\\(.)/g,"$1").replace(/\s+/g," ").trim();
+    });
+    return out;
   }
 
   // Amazon shows a random part of a product's videos on every load (checked live 2026-11-23:
@@ -1242,7 +1293,43 @@
   // On/off switches for what Mila.Desk draws on Amazon (Configuración → Funciones en
   // Amazon, owner's request 2026-11-10). Saved in this browser as milaFeatures; a
   // missing or unknown value means on. Turning one off removes the panel, never data.
-  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis"];
+  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis","toolbar","chatLinks"];
+  // Links and ASINs in Creator Connections chat messages become clickable (owner's request
+  // 2026-12-03): pieces of one text, {text} or {text, href}. Only http(s) links (www. gets
+  // https://); an ASIN alone (B0 + 8 letters or digits) opens its Amazon product page. Final
+  // punctuation stays outside the link. The text itself never changes.
+  function chatLinkParts(text){
+    const s=String(text??""), out=[];
+    const re=/\b(?:https?:\/\/|www\.)[^\s<>"]+|\bB0[A-Z0-9]{8}\b/g;
+    let last=0, m;
+    while((m=re.exec(s))){
+      let raw=m[0], href="";
+      if(/^B0/.test(raw)) href="https://www.amazon.com/dp/"+raw;
+      else{
+        raw=raw.replace(/[.,;:!?)\]}'»”]+$/,"");
+        if(!raw) continue;
+        const url=/^www\./i.test(raw)?"https://"+raw:raw;
+        if(/^https?:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(?:[:/?#]|$)/i.test(url)) href=url;
+        re.lastIndex=m.index+raw.length;
+      }
+      if(!href) continue;
+      if(m.index>last) out.push({text:s.slice(last,m.index)});
+      out.push({text:raw,href});
+      last=m.index+raw.length;
+    }
+    if(last<s.length) out.push({text:s.slice(last)});
+    return out;
+  }
+  // Brands that ask for an email or a form instead of the chat (owner's request 2026-12-03).
+  // Returns the cleaned values ("" when empty) and which one is not valid.
+  function collabContact(email, form){
+    const e=String(email??"").trim().slice(0,200);
+    let f=String(form??"").trim();
+    if(/^www\./i.test(f)) f="https://"+f;
+    const badEmail=!!e&&!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(e);
+    const badForm=!!f&&(f.length>1000||!/^https?:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(?:[:/?#]\S*)?$/i.test(f));
+    return {email:badEmail?"":e,form:badForm?"":f,badEmail,badForm};
+  }
   function normalizeFeatures(raw){
     const out={};
     for(const key of FEATURE_SWITCHES) out[key]=!(raw&&typeof raw==="object"&&raw[key]===false);
@@ -1344,7 +1431,8 @@
   // cover is accepted for older callers and not used.
   function videoHealth({video={},placements={},cover=null,now=Date.now()}={}){
     const items=[]; let red=false, waiting=false;
-    const add=(area,level,text)=>items.push({area,level,text});
+    // fix:"edit" marks advice whose remedy is changing the title or cover (the Hospital shows the button).
+    const add=(area,level,text,fix)=>items.push(fix?{area,level,text,fix}:{area,level,text});
     const age=Number(video.created)>0?Math.max(0,Math.floor((now-Number(video.created))/864e5)):null;
     const state=String(video.state||"").toUpperCase();
     // Her last title or cover change (videoChangeStatus): while it is «en prueba» nothing asks her to change again.
@@ -1358,9 +1446,9 @@
       const why=(video.rejection||[]).join(", ");
       add("Estado","grave",why?tr("Amazon no lo tiene publicado (estado: {state}). Motivo: {why}.",{state,why}):tr("Amazon no lo tiene publicado (estado: {state}).",{state}));
     }
-    if(video.improveReach) add("Estado","leve",tr("Amazon le puso la marca «Mejorar alcance».")+" "+FIX);
+    if(video.improveReach) add("Estado","leve",tr("Amazon le puso la marca «Mejorar alcance».")+" "+FIX,testing?undefined:"edit");
     const title=String(video.title||"").trim(), banned=title.match(HEALTH_BANNED);
-    if(banned) add("Título","leve",tr("El título dice «{word}»: Amazon no permite precios, ofertas, códigos ni promociones en el título; el video puede ser rechazado o quedar escondido.",{word:banned[0].trim()}));
+    if(banned) add("Título","leve",tr("El título dice «{word}»: Amazon no permite precios, ofertas, códigos ni promociones en el título; el video puede ser rechazado o quedar escondido.",{word:banned[0].trim()}),"edit");
 
     const asins=video.asins||[];
     if(!asins.length){ red=true; add("Ubicación","grave",tr("No tiene productos etiquetados: no puede salir en ninguna página de producto.")); }
@@ -1374,7 +1462,7 @@
       if(p.topIndex||p.carouselIndex){
         placed++; checked++;
         const st=p.presence;
-        if(st&&(st.level==="weak"||st.level==="intermittent")) add("Ubicación","leve",who+presenceText(st)+" "+(testing?FIX:tr("Un título o una portada mejores pueden ayudar a que salga más seguido.")));
+        if(st&&(st.level==="weak"||st.level==="intermittent")) add("Ubicación","leve",who+presenceText(st)+" "+(testing?FIX:tr("Un título o una portada mejores pueden ayudar a que salga más seguido.")),testing?undefined:"edit");
         const extra=(st&&(st.level==="strong"||st.level==="few")?" "+presenceText(st):"");
         add("Ubicación","bien",(p.topIndex&&p.carouselIndex?tr("{who}Se muestra en la galería de arriba y en el carrusel.",{who})
           :p.topIndex?tr("{who}Se muestra en la galería de arriba.",{who}):tr("{who}Se muestra en el carrusel de videos.",{who}))+extra);
@@ -1609,7 +1697,7 @@
     return (parts||[]).map((p,i)=>String(p).length>SAVED_MESSAGE_LIMITS.amazonChars?i+1:0).filter(Boolean);
   }
 
-  // 📨 Mensajes a marcas (mensajes.html, owner's request 2026-11-12). Brands come from
+  // 📨 Escribir a marcas (mensajes.html, owner's request 2026-11-12). Brands come from
   // Creator Connections' open campaigns; each message is sent only after the creator
   // reviews the list and clicks. The template and the history stay in this browser.
   const OUTREACH_LIMITS={blocks:4,blockChars:1000,history:5000};
@@ -1632,7 +1720,7 @@
     }
     return [...byBrand.values()];
   }
-  // 🔎 Buscar campañas (buscar.html, owner's request 2026-11-30): one row per campaign from
+  // 🔎 Filtrar campañas (buscar.html, owner's request 2026-11-30): one row per campaign from
   // campaign/search, full or not, with its slots and whether the creator already accepted it.
   function campaignFilterRows(raw,joinedIds=new Set()){
     const out=[], seen=new Set();
@@ -1652,7 +1740,7 @@
     }
     return out;
   }
-  // Filters and order of Buscar campañas. Open campaigns first, then the accepted ones, then the full ones.
+  // Filters and order of Filtrar campañas. Open campaigns first, then the accepted ones, then the full ones.
   function campaignFilterView(rows,o={},now=Date.now()){
     const day=864e5, n=v=>Math.max(0,Number(v)||0);
     const list=(rows||[]).filter(r=>
@@ -1679,7 +1767,7 @@
     }
     return groups;
   }
-  // 🖼️ Product photo and title for each brand in Mensajes a marcas (owner's request 2026-11-26).
+  // 🖼️ Product photo and title for each brand in Escribir a marcas (owner's request 2026-11-26).
   // Same request Amazon's own opportunities page sends to /connect/api/collaboration/asin/info,
   // seen read-only on 2026-11-26: {asinsByMarketplaceId:{<marketplace>:[asins]}, storeId, locale}.
   // 114 ASINs answered in one call. The answer is responses[0].asinToAsinInfoMap[asin].
@@ -1793,6 +1881,28 @@
     const hex=(String(aci||"").match(/^amzn1\.vse\.video\.([a-f0-9]{32})$/i)||[])[1];
     return hex?`https://www.amazon.com/creatorhub/video/${hex.toLowerCase()}`:"";
   }
+  // 🎨 Accepted campaigns (no content yet, not ended, not sent) for another color or model of a
+  // product on one of her videos, when no video has that color: the video can't be sent until she
+  // adds the color (owner, 2026-12-03). families: {asin:{siblings,names}} of her tagged products.
+  function variantNeeds({videos=[],joined=[],families={},sent={},now=Date.now()}={}){
+    const out=[], tagged=new Set((videos||[]).flatMap(v=>v?.asins||[]));
+    for(const c of joined||[]){
+      const id=String(c?.campaignId||""), asins=Array.isArray(c?.asins)?c.asins:[];
+      if(!id||sent?.[id]||c.contentCount!==0||(c.end&&c.end<=now)||asins.some(a=>tagged.has(a))) continue;
+      let hit=null;
+      for(const v of videos||[]){
+        for(const a of v?.asins||[]){
+          const f=families[a]; const other=asins.find(x=>(f?.siblings||[]).includes(x));
+          if(other){ hit={video:v,mine:a,variant:other,names:f.names||{}}; break; }
+        }
+        if(hit) break;
+      }
+      if(!hit) continue;
+      out.push({campaignId:id,brand:c.brand||"",campaignName:c.name||"",ratePercent:c.ratePercent||0,end:c.end||null,
+        videoAci:hit.video.aci,videoTitle:hit.video.title||"",mineAsin:hit.mine,mineName:hit.names[hit.mine]||"",variantAsin:hit.variant,variantName:hit.names[hit.variant]||""});
+    }
+    return out;
+  }
   const isStorefrontVideoUrl=url=>/^https:\/\/www\.amazon\.com\/shop\/[A-Za-z0-9._-]{1,80}\/video\/amzn1\.vse\.video\.[a-f0-9]{32}$/i.test(String(url||""));
   // Accepted campaigns with no content yet that one of the creator's videos (newest first)
   // shows the product of (the campaign's ASINs include its variants). Campaigns sent from
@@ -1803,7 +1913,7 @@
   // [kind, label, seconds by hand, seconds with Mila.Desk]
   const TIME_SAVED=[
     ["savedMessage","Mensajes predeterminados",60,15],
-    ["outreach","Mensajes a marcas (también Insistir)",180,30],
+    ["outreach","Escribir a marcas (también Insistir)",180,30],
     ["accept","Campañas aceptadas",120,30],
     ["videoSend","Videos enviados a campañas",180,30],
     ["analysis","Conversaciones revisadas en el análisis",20,0],
@@ -1830,6 +1940,52 @@
     }
     return {counts,since};
   }
+  // ⏱ Per day (owner's request 2026-12-03): each computer also keeps its counts per local day
+  // (from midnight), the last TIME_SAVED_DAYS days, so «Hoy» starts again every night.
+  const TIME_SAVED_DAYS=60;
+  function dayKey(ts=Date.now()){
+    const d=new Date(ts), p=n=>String(n).padStart(2,"0");
+    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+  }
+  // 🪪 Media kit visits: rows [{day:"YYYY-MM-DD",views}] → total and the last 7 days (today included).
+  function mediaKitViews(rows,now=Date.now()){
+    const from=dayKey(now-6*864e5); let total=0, week=0;
+    for(const r of Array.isArray(rows)?rows:[]){ const n=Math.max(0,Math.floor(Number(r?.views)||0)); total+=n; if(String(r?.day||"")>=from) week+=n; }
+    return {total,week};
+  }
+  // 🏆 «Con Mila.Desk» (owner's request 2026-12-05): what each Kit tool achieved, over the Tiempo
+  // ahorrado card. counts: timeSavedTotals; videoSent {campaignId:{at}}; outreach history {brandKey:{at,status}};
+  // results: acaResultados; titleLog/presence: Hospital's before/after.
+  function achievements({counts,videoSent,outreach,results,titleLog,presence}={},now=Date.now()){
+    const c=isPlainObject(counts)?counts:{}, n=k=>Math.max(0,Math.floor(Number(c[k])||0));
+    const sentAt=new Map();
+    for(const [k,e] of Object.entries(isPlainObject(outreach)?outreach:{})) if(e&&e.status!=="held"&&Number(e.at)) sentAt.set(k,Number(e.at));
+    // shortcut: «replied» = brand messages and activity after her message, as of the last analysis; a brand
+    // that wrote long before and was written again shows as replied too.
+    const replied=new Set();
+    for(const r of Object.values(results||{})){
+      const key=normalizeBrand(r?.marca), at=sentAt.get(key);
+      if(at&&Number(r.mensajesMarca)>0&&Date.parse(r.fechaActividad)>=at) replied.add(key);
+    }
+    let fixed=0;
+    for(const [aci,entry] of Object.entries(isPlainObject(titleLog)?titleLog:{})) if(videoChangeStatus(entry,videoLooks(presence,aci),now)?.verdict==="better") fixed++;
+    return {accepted:n("accept"),videosSent:Math.max(n("videoSend"),Object.keys(isPlainObject(videoSent)?videoSent:{}).length),
+      written:Math.max(n("outreach"),sentAt.size),replied:replied.size,fixed,savedMessages:n("savedMessage"),downloads:n("download"),pins:n("pin")};
+  }
+  function timeSavedAddDay(days,kind,n=1,now=Date.now()){
+    const out={...(days&&typeof days==="object"?days:{})}, today=dayKey(now);
+    out[today]=timeSavedAdd(out[today],kind,n);
+    for(const k of Object.keys(out).sort().slice(0,-TIME_SAVED_DAYS)) delete out[k];
+    return out;
+  }
+  // All computers added up: {day: counts}.
+  function timeSavedByDay(doc){
+    const out={};
+    for(const d of Object.values(timeSavedDevices(doc)))
+      for(const [day,counts] of Object.entries(d?.days||{}))
+        if(/^\d{4}-\d{2}-\d{2}$/.test(day)) for(const [k,n] of Object.entries(counts||{})) out[day]=timeSavedAdd(out[day],k,n);
+    return out;
+  }
   function timeSavedSummary(counts){
     const rows=TIME_SAVED.map(([kind,label,manual,mila])=>{
       const n=Math.max(0,Math.floor(Number(counts?.[kind])||0));
@@ -1840,6 +1996,16 @@
   // 📅 «Lo que Mila.Desk hizo por ti este mes» (owner, 2026-12-02): the counts are totals since the
   // start, so the first time in each month a copy is kept; in the next month the difference is that
   // month's summary. Returns what to keep now and the summary to show (null when nothing to show).
+  // 🔔 Campañas nuevas (owner's idea #4, 2026-12-03): after a check, which open campaigns for her
+  // videos she hasn't been told about. prev = {seen:{id:firstSeenAt}, pending:[ids]} or null; open =
+  // {id:{brand,name,ratePercent}}. The first check tells her about all of them (so she sees it work).
+  // Only campaigns still open are kept, so the record never grows.
+  function campaignWatchMerge(prev,open,now=Date.now()){
+    const seen={}, ids=Object.keys(open||{}), before=prev?.seen||{}, waiting=new Set(prev?.pending||[]);
+    for(const id of ids) seen[id]=before[id]||now;
+    const pending=ids.filter(id=>!prev||!before[id]||waiting.has(id));
+    return {seen,pending,fresh:ids.filter(id=>!before[id]).length,checkedAt:now};
+  }
   function monthSummary(snap,counts,month){
     const keep={month,counts:{...(counts||{})}};
     if(!snap?.month||!/^\d{4}-\d{2}$/.test(snap.month)||snap.month>=month) return {keep:snap?.month===month?snap:keep,summary:null};
@@ -1873,7 +2039,7 @@
       const video=(videos||[]).find(v=>(v?.asins||[]).some(a=>asins.has(a)));
       const videoUrl=video&&storefrontVideoUrl(handle,video.aci);
       if(!done&&!videoUrl) continue;
-      out.push({campaignId:id,adId:String(c.adId),brand:c.brand||"",campaignName:c.name||"",ratePercent:c.ratePercent||0,end:c.end||null,
+      out.push({campaignId:id,adId:String(c.adId),creatorId:c.creatorId||"",brand:c.brand||"",campaignName:c.name||"",ratePercent:c.ratePercent||0,end:c.end||null,
         asin:(video?.asins||[]).find(a=>asins.has(a))||(c.asins||[])[0]||"",videoTitle:video?.title||"",
         videoUrl:done?String(sent[id].url||videoUrl||""):videoUrl,sent:done,sentAt:done?Number(sent[id].at)||null:null});
     }
@@ -1923,7 +2089,7 @@
 
   // 🚫 Marcas tachadas (owner's request 2026-11-22): brands the creator does not want to write
   // to, for example because they never send samples. They show crossed out where campaigns are
-  // listed and Mila.Desk never sends them a message from Mensajes a marcas or Insistir.
+  // listed and Mila.Desk never sends them a message from Escribir a marcas or Insistir.
   const BLOCK_REASONS=Object.freeze({no_samples:"No envía muestras",no_reply:"No responde",other:"No escribir"});
   const BLOCKED_LIMIT=1000;
   function addBlockedBrand(list,row,now=Date.now()){
@@ -2277,9 +2443,9 @@
   // For the admin panel: where a count comes from, and a readable name for it.
   const USE_GROUPS={popup:"Pop-up",area:"Área de trabajo",kit:"Kit Premium",amazon:"En Amazon",cc:"En Creator Connections",vi:"Video Intelligence"};
   const USE_NAMES={
-    kit:{campanas:"Campañas de mis videos",mensajes:"Mensajes a marcas",buscar:"Buscar campañas",compras:"Lo que ya compré",hospital:"Hospital de videos",pinterest:"Pinterest",descargar:"Descargar mis videos",kit:"Mi media kit",tienda:"Mi tienda",ventas:"Ventas"},
+    kit:{campanas:"Campañas para mis videos",mensajes:"Escribir a marcas",buscar:"Filtrar campañas",compras:"Lo que ya compré",hospital:"Hospital de videos",pinterest:"Pinterest",descargar:"Descargar mis videos",kit:"Mi media kit",tienda:"Mi tienda",ventas:"Ventas"},
     popup:{settingsBtn:"Configuración (tuerca)",openCreator:"Abrir Creator Connections",openStorefront:"Abrir mi storefront",openCreatorHub:"Abrir Creator Hub",openEarnings:"Abrir Ganancias",openArea:"Abrir Área de trabajo",openGuide:"Guía de uso",
-      analyze:"Análisis completo",analyzeUpdate:"Actualizar conversaciones",viewLatest:"Ver resultados",openVideoCampaigns:"Campañas de mis videos",openOutreach:"Mensajes a marcas",openCampaignFilter:"Buscar campañas",
+      analyze:"Análisis completo",analyzeUpdate:"Actualizar conversaciones",viewLatest:"Ver resultados",openVideoCampaigns:"Campañas para mis videos",openOutreach:"Escribir a marcas",openCampaignFilter:"Filtrar campañas",
       openOrders:"Lo que ya compré",openHospital:"Hospital de videos",openDownloads:"Descargar mis videos",openPinterest:"Pinterest",openMediaKit:"Mi media kit",refreshResults:"Actualizar datos",
       addFreeSample:"Agregar marca a Free Samples",savedMsgAdd:"Agregar mensaje predeterminado",accessBuyMonthly:"Comprar mensual",accessBuyAnnual:"Comprar anual",accessRedeemBtn:"Activar código",
       exportBackup:"Exportar respaldo",importBackup:"Importar respaldo",tasksShareWhatsapp:"Compartir pendientes por WhatsApp",whatsNewAll:"Novedades",
@@ -2853,6 +3019,46 @@
     const map=(String(html||"").match(/"dimensionToAsinMap"\s*:\s*\{[^}]*\}/)||[""])[0];
     return [...new Set(map.match(/\b[A-Z0-9]{10}\b/g)||[])].filter(a=>a!==asin).slice(0,60);
   }
+  // 🎨 The name of each variant (color, size, model) from the product page's
+  // dimensionValuesDisplayData: {"B0…":["Black","Large"]} → {"B0…":"Black · Large"} (owner, 2026-12-03).
+  function variantNamesFromHtml(html){
+    const m=String(html||"").match(/"dimensionValuesDisplayData"\s*:\s*(\{[^{}]*\})/); if(!m) return {};
+    let raw; try{ raw=JSON.parse(m[1]); }catch{ return {}; }
+    const out={};
+    for(const [asin,v] of Object.entries(raw||{})){
+      if(!/^[A-Z0-9]{10}$/.test(asin)) continue;
+      const name=(Array.isArray(v)?v:[v]).filter(x=>typeof x==="string"&&x.trim()).map(x=>x.trim()).join(" · ").slice(0,80);
+      if(name) out[asin]=name;
+      if(Object.keys(out).length>=60) break;
+    }
+    return out;
+  }
+  // 🎨 Only the variants that change the COLOR and nothing else (owner, 2026-12-03: a 4" and a 5.5"
+  // speaker, or a round and a square lock, are different products). Amazon's twister data:
+  // "dimensions":["color_name","size_name"], "dimensionToAsinMap":{"0_0":"B0…","1_0":"B0…"}
+  // (read on a real page 2026-12-03). No color dimension → no color variants.
+  function colorSiblingsFromHtml(html,asin){
+    const text=String(html||"");
+    let dims=[], map={};
+    try{ dims=JSON.parse((text.match(/"dimensions"\s*:\s*(\[[^\]]*\])/)||[])[1]||"[]"); }catch{ dims=[]; }
+    try{ map=JSON.parse((text.match(/"dimensionToAsinMap"\s*:\s*(\{[^{}]*\})/)||[])[1]||"{}"); }catch{ map={}; }
+    const color=(Array.isArray(dims)?dims:[]).findIndex(d=>/^colou?r(_name)?$/i.test(String(d)));
+    if(color<0) return [];
+    const mine=Object.keys(map).find(k=>map[k]===asin); if(mine==null) return [];
+    const parts=k=>String(k).split("_"), me=parts(mine);
+    return [...new Set(Object.entries(map).filter(([k,a])=>a!==asin&&/^[A-Z0-9]{10}$/.test(String(a))&&parts(k).length===me.length&&parts(k).every((p,i)=>i===color||p===me[i])).map(([,a])=>a))].slice(0,30);
+  }
+  // Open campaigns shared between creators (owner, 2026-12-03: «a todos nos salen las mismas campañas»):
+  // public campaign facts only, never a personal invitation (PENDING_CREATOR_ACTION), at most 10 (the shared row is limited to 16 KB).
+  function sharedCampaignList(list){
+    const str=(v,n)=>typeof v==="string"?v.slice(0,n):"";
+    const num=v=>Number.isFinite(Number(v))?Number(v):null;
+    return (Array.isArray(list)?list:[]).filter(c=>c&&/^[A-Za-z0-9._:-]{1,80}$/.test(String(c.campaignId||""))&&String(c.status||"").toUpperCase()!=="PENDING_CREATOR_ACTION")
+      .slice().sort((a,b)=>(num(b.ratePercent)||0)-(num(a.ratePercent)||0)).slice(0,10)
+      .map(c=>({campaignId:String(c.campaignId),brand:str(c.brand,100),name:str(c.name,150),ratePercent:num(c.ratePercent)||0,status:str(c.status,40),
+        start:num(c.start),end:num(c.end),accepted:num(c.accepted)||0,required:num(c.required)||0,fullyClaimed:!!c.fullyClaimed,providingSample:!!c.providingSample,
+        asins:(Array.isArray(c.asins)?c.asins:[]).filter(a=>/^[A-Z0-9]{10}$/.test(String(a))).slice(0,10)}));
+  }
   // Search rows (by ASIN) of campaigns that do not include that ASIN: kept small for the cache.
   const variantSearchRows=(rows,asin)=>(rows||[]).filter(c=>c?.campaignId&&!asinList(c.campaignAsins).includes(asin)).slice(0,30);
   // Open campaigns for another variant of the same product (a sibling ASIN), with that ASIN.
@@ -2869,7 +3075,7 @@
   // What the Hospital adds for one video from the product checks (the former «Revisión de la
   // tienda»): products no longer sold, open campaigns not accepted, and campaigns that are for
   // another variant than the one tagged. Facts only; the texts are Spanish keys.
-  function hospitalStoreItems({video={},products={},openByAsin={},othersByAsin={},siblingsByAsin={},joined=[],joinedIds=new Set(),now=Date.now()}={}){
+  function hospitalStoreItems({video={},products={},openByAsin={},othersByAsin={},siblingsByAsin={},namesByAsin={},colorsByAsin={},joined=[],joinedIds=new Set(),now=Date.now()}={}){
     const items=[], asins=video.asins||[], tagged=new Set(asins);
     const who=a=>asins.length>1?a+": ":"";
     const add=(area,level,text)=>items.push({area,level,text});
@@ -2887,6 +3093,17 @@
         if(list.some(x=>tagged.has(x))||(ad.end&&ad.end<now)) continue;
         const other=list.find(x=>family.has(x)); if(!other) continue;
         add("Variantes","grave",tr("{who}Tu campaña aceptada de {brand} es de otra variante ({other}), no de la que etiquetaste. Amazon paga la comisión on-site solo por la misma variante: etiqueta también {other} en este video.",{who:who(a),brand:ad.brand||tr("Marca"),other}));
+      }
+      // 🎨 Colors or models of the same product the video is not on (owner, 2026-12-03): the video
+      // only shows on the pages of the ASINs it has, so each missing variant is a page without it.
+      const names=namesByAsin[a]||{}, colors=colorsByAsin[a];
+      if(Array.isArray(colors)){
+        const missing=colors.filter(x=>!tagged.has(x));
+        if(missing.length){
+          const label=x=>names[x]?`${names[x]} (${x})`:x;
+          const list=missing.slice(0,8).map(label).join(", ")+(missing.length>8?" "+tr("y {n} más",{n:missing.length-8}):"");
+          add("Variantes","leve",tr(missing.length===1?"{who}Este producto tiene otra variante (color o modelo) y tu video solo sale en {mine}. Agrégala al video para salir también en su página: {list}.":"{who}Este producto tiene {n} variantes más (colores o modelos) y tu video solo sale en {mine}. Agrégalas al video para salir también en sus páginas: {list}.",{who:who(a),n:missing.length,mine:names[a]||a,list}));
+        }
       }
       for(const c of othersByAsin[a]||[]){
         if(tagged.has(c.variantAsin)||(c.end&&c.end<now)) continue;
@@ -3020,11 +3237,23 @@
       ??"";
     return decode(raw).replace(/[\u0000-\u001f<>]/g,"").replace(/\s+/g," ").trim().slice(0,40);
   }
+  // The version live in the Chrome Web Store (owner, 2026-12-05): Administración → En línea marks older
+  // ones yellow. Update it the day Google approves a release (newer test builds count as up to date).
+  const STORE_VERSION="25.59.0";
 
   // What's new (25.40.0, owner's request 2026-11-10). One entry per version with
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
+    {version:"25.60.0",items:["🪪 Visitas de tu media kit: en el Área de trabajo, al abrir «Mi media kit», la tarjeta «Con Mila.Desk» muestra cuántas veces abrieron tu media kit publicado y cuántas en los últimos 7 días. Solo se cuenta el número, nada de quién lo visitó.","🏆 «Con Mila.Desk»: en el Área de trabajo, encima del Tiempo ahorrado, ves lo que llevas logrado con cada herramienta: campañas aceptadas y videos enviados, marcas a las que les escribiste y cuántas te respondieron, mensajes predeterminados usados, videos arreglados en el Hospital, videos descargados y pines creados.","▶️ «Analizar» ya no se detiene si no tienes Creator Connections abierto: Mila.Desk lo abre solo y empieza."]},
+    {version:"25.59.0",items:["🧭 Barra de Mila.Desk en Amazon: tus herramientas y accesos directos arriba de Amazon y Creator Connections. Cada herramienta se abre en un cuadro encima de la página y sigue donde la dejaste al cerrarla. Se oculta con «Ocultar» o se apaga en Configuración → Funciones en Amazon.","⭐ Marcas VIP: en el chat de Creator Connections pulsa «★ VIP» para marcar a las marcas de confianza. Salen con estrella y borde dorado en la lista de Mensajes, primero en Colaboraciones y con estrella en Resultados y en «Escribir a marcas».","🔗 Enlaces en el chat: en Creator Connections, los enlaces y los ASIN que te mandan las marcas se abren con un clic en una pestaña nueva (en naranja). Se apaga en Configuración → Funciones en Amazon.","🌗 La barra de Mila.Desk sigue tu apariencia (oscuro, claro o automático) y tu color.","✉️ Correo o formulario: en Colaboraciones, a las marcas que piden escribirles por correo o llenar un formulario les guardas el correo (se copia con un clic) y el enlace del formulario. Filtro «Correo o formulario». Se guarda en tu cuenta.","✨ «ÁREA DE TRABAJO PREMIUM» en la ventanita abre el Área de trabajo con todas las herramientas (antes «Kit de trabajo»).","⏱ Tiempo ahorrado de hoy: la tarjeta del Área de trabajo muestra lo que ahorraste hoy (empieza de nuevo a las 12 de la medianoche) y el total. El detalle trae día por día y cada herramienta.","🤝 En Resultados, junto a «＋ COLAB.», el botón «ESTADO» agrega la marca a Colaboraciones ya con su etapa, de una vez; en las que ya están, muestra su etapa y la cambia ahí mismo.","🔴 Leer después: en el chat de Creator Connections pulsa «● Leer después» (encima del cuadro de mensaje) y la marca queda con un puntito rojo de Mila.Desk en la lista hasta que le respondas o pulses «✓ Ya lo leí». Se guarda en tu cuenta.","📬 Antes de analizar, Mila.Desk revisa si tienes chats sin leer (con el puntito rojo de Amazon), porque al analizar Amazon les quita el puntito. Te avisa cuáles son: puedes ir a leerlos o analizar igual, y entonces les pone su propio puntito rojo.","📚 Sin topes al leer: el Hospital, Campañas para mis videos, Descargar mis videos, Buscar campañas y Lo que ya compré leen todo lo que Amazon tenga (antes hasta 2,000 videos, 2,000 campañas y 400 pedidos)."]},
+    {version:"25.58.0",items:["🔔 Campañas nuevas para tus videos: una vez al día Mila.Desk revisa los productos de tus videos y, si hay campañas nuevas, te avisa con un número en el icono y una tarjeta en la ventanita.",
+      "🎨 Colores que faltan: el Hospital de videos te avisa cuando tu video está en un solo color y te dice qué colores agregar, y en Creator Hub, al etiquetar, salen esos colores con «Usar este ASIN».",
+      "📤 Campañas de mis videos: al aceptar, la campaña pasa sola a «aceptadas sin video enviado» para que envíes tu video, y en «Enviados hoy» cada envío tiene el enlace de la campaña y del video.",
+      "💬 Pregúntale a Mila (Premium): el botón redondo abajo a la derecha responde tus dudas sobre cómo usar Mila.Desk.",
+      "🛒 En la página del producto, el ASIN se copia con un clic; en el carrito ves «¿Vale la pena grabar?» debajo de cada precio, y «Lo que ya compré» puede revisar todos los años.",
+      "📅 Cada mes, una tarjeta en la ventanita te dice cuánto tiempo te ahorró Mila.Desk el mes pasado.",
+      "🔧 Arreglos: una campaña que acabas de aceptar ya no vuelve a salir como disponible, y si tienes muchos videos, ahora se revisan todos (hasta 2,000; antes solo unos 400)."]},
     {version:"25.57.0",items:["🔎 Buscar campañas (Kit Premium): encuentra campañas por cupos (más de 100, 500, 1,000…), cupos libres, comisión y fecha de cierre, también las de todas las marcas de Free Samples. Ábrelo con el botón «Buscar campañas» en Creator Connections.",
       "🌙 Amazon en modo oscuro: enciéndelo en Configuración → Personalización. Amazon y Creator Connections se ven oscuros y las fotos de los productos conservan su color.",
       "🔆 Modo claro: el Área de trabajo y el Kit Premium siguen la apariencia que elijas (oscuro, claro o automático).",
@@ -3090,6 +3319,39 @@
   }
   // Notes newer than lastSeen, up to the installed version. No lastSeen → nothing
   // (a new install sets it to the installed version, so it never sees old notes).
+  // Avisos en vivo (owner, 2026-12-03): the newest active notice, not expired, that this person
+  // has not closed since it was last sent (seen = {id: sent_at}). «Enviar de nuevo» changes sent_at.
+  // Miami time (owner, 2026-12-03): notice times are always written and shown in Miami's time zone.
+  const MIAMI_TZ="America/New_York";
+  function miamiWall(ms){
+    const p={}; for(const x of new Intl.DateTimeFormat("en-US",{timeZone:MIAMI_TZ,hourCycle:"h23",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).formatToParts(new Date(ms))) p[x.type]=x.value;
+    return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour%24,+p.minute,+p.second);
+  }
+  // "2026-12-03T19:30" (a datetime-local value) read as Miami time → ISO in UTC.
+  function miamiToIso(local){
+    const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(local||"")); if(!m)return null;
+    const wall=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5]); let t=wall;
+    for(let i=0;i<2;i++) t=wall-(miamiWall(t)-t);
+    return new Date(t).toISOString();
+  }
+  function miamiText(iso,locale="es-DO"){
+    const ms=Date.parse(iso||""); if(!Number.isFinite(ms))return "";
+    return new Intl.DateTimeFormat(locale,{timeZone:MIAMI_TZ,weekday:"long",day:"numeric",month:"long",hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(ms));
+  }
+  function pickAnnouncement(rows,seen,now=Date.now()){
+    for(const a of Array.isArray(rows)?rows:[]){
+      if(!a||!a.id||!a.title||!a.body||a.active===false)continue;
+      if(a.expires_at&&Date.parse(a.expires_at)<=now)continue;
+      if(a.starts_at&&Date.parse(a.starts_at)>now)continue;
+      // Scheduled (2026-12-04): its start and its reminder count as sends once their time comes.
+      const sent=[a.sent_at,a.starts_at,a.remind_at].filter(x=>x&&Date.parse(x)<=now).sort((x,y)=>Date.parse(y)-Date.parse(x))[0]||a.sent_at;
+      if(seen&&seen[a.id]===sent)continue;
+      return {id:String(a.id),title:String(a.title).slice(0,120),body:String(a.body).slice(0,2000),
+        link:/^https:\/\/\S+$/.test(a.link_url||"")?a.link_url:"",linkLabel:String(a.link_label||"").slice(0,60),
+        link2:/^https:\/\/\S+$/.test(a.link2_url||"")?a.link2_url:"",link2Label:String(a.link2_label||"").slice(0,60),until:a.expires_at||"",sent_at:sent};
+    }
+    return null;
+  }
   function releaseNotesSince(lastSeen,current,notes=RELEASE_NOTES){
     if(!lastSeen) return [];
     return notes.filter(n=>compareVersions(n.version,lastSeen)>0&&compareVersions(n.version,current)<=0);
@@ -3127,16 +3389,16 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,cleanError,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
     buildConversationUpsertRow,shouldSyncResult,isRetryableStatus,retryAsync,paginateConversationIndex,
-    dedupeByContextToken,USER_BOUND_LOCAL_KEYS,filterBackupData,filterRestoreData,ACTIVE_ANALYSIS_STATES,
+    dedupeByContextToken,USER_BOUND_LOCAL_KEYS,filterBackupData,filterRestoreData,vipBrandsFor,setVipBrand,VIP_BRANDS_MAX,unreadChannelBrands,chatLinkParts,collabContact,dayKey,STORE_VERSION,achievements,mediaKitViews,timeSavedAddDay,timeSavedByDay,TIME_SAVED_DAYS,ACTIVE_ANALYSIS_STATES,
     isAnalysisActive,analysisStatusLabel,analysisFinishedLabel,chunk,
     formatMoney,formatRevenueFloor,estimateMonthlyRevenue,placementUnverifiedReason,
     parseAmazonPrice,addPriceObservation,summarizePriceHistory,formatPriceHistory,formatShortDateEs,
-    isCreatorVideoId,isBrandVideoId,isProductVideoId,parseRelatedVideosHtml,extractCarouselIds,sampleVideoIds,parseRelatedVideoCards,summarizeVideoPool,parseBestSellersRank,
+    isCreatorVideoId,isBrandVideoId,isProductVideoId,parseRelatedVideosHtml,extractCarouselIds,extractVideoTitles,sampleVideoIds,parseRelatedVideoCards,summarizeVideoPool,parseBestSellersRank,
     computeVideoPlacement,placementContextNote,recordAdvice,
     onsiteRateRange,formatPercentEs,formatOnsiteCommission,realRateBreakdown,
     createPacer,amazonRequestClass,walkTokenPages,toJoinedCampaign,uniqueBy,campaignSearchRows,
@@ -3144,9 +3406,9 @@
     mergeDemandObservation,
     toRadarRow,extractRadarRows,mergeRadarRow,radarFromDetailText,formatBudgetShort,normalizeBrand,freeSampleBrandSet,freeSampleCampaignUrl,SAMPLE_CATEGORIES,knownSampleCategories,brandCategoryNodes,sampleCategoryNames,sampleCategoryOptions,matchesSampleCategory,uniqueBrandNames,freeSampleDuplicate,conversationPositionHint,staleViCacheKeys,radarKey,radarStatus,
     SAVED_MESSAGE_LIMITS,ADDRESS_MESSAGE_ID,defaultSavedMessages,normalizeSavedMessages,fillMessageTemplate,savedMessageParts,tooLongParts,
-    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
+    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,campaignWatchMerge,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
     OUTREACH_LIMITS,outreachBrandRows,campaignFilterRows,campaignFilterView,campaignProductGroups,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
-    recordScore,siblingsFromHtml,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
+    recordScore,siblingsFromHtml,variantNamesFromHtml,colorSiblingsFromHtml,variantNeeds,sharedCampaignList,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
     CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
     ORIGIN,ACCESS_PLAN_LABELS,normalizeAccess,describeAccess,accessPlanLabel,trialOffer,profileInitial,identifiedSalesDays,redeemMessage,FEEDBACK_LIMITS,feedbackBrowser,feedbackCheck,feedbackMessage,
     COLLAB_STAGES,findCollaborationKey,parseReportMoney,parseSalesRow,mergeSalesDays,normalizeCcDays,mergeCcDays,withCcEarnings,salesCatalog,salesProductsKey,SALES_PANEL_ENABLED,parseLinkedProductRow,salesLinkedKey,keepLinkedProducts,ownSalesCatalog,keepSalesProducts,salesProductFromFacts,addSalesProducts,pricesForDate,deduceDaySales,isConversationListMarker,isCreatorConnectionsUrl,pickConversationTab,ANALYSIS_SNAPSHOT_KEYS,cancelledAnalysisState,FEATURE_SWITCHES,normalizeFeatures,videoCoverUrl,videoDurationSecs,videoCoverStats,videoHealth,acceptedCampaignUrl,campaignIdFromUrl,sameBrand,acceptedCampaignsForBrand,mergeAcceptedCampaigns,unlinkedAcceptedCampaigns,campaignLabel

@@ -27,6 +27,7 @@ button.stat{font:inherit;text-align:left;cursor:pointer;color:inherit}button.sta
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 input,select{background:#111;color:var(--w);border:1px solid #333;border-radius:9px;padding:9px 11px;font:inherit;font-size:13px;outline:0}
 input:focus,select:focus{border-color:var(--o)}
+#annBody{background:#111;color:var(--w);border:1px solid #333;border-radius:9px;padding:9px 11px;font:inherit;font-size:13px;resize:vertical;box-sizing:border-box;outline:0}#annBody:focus{border-color:var(--o)}
 button{font:inherit;font-weight:800;font-size:12px;border-radius:9px;padding:9px 13px;cursor:pointer;border:1px solid #333;background:#171717;color:var(--w)}
 button:hover{border-color:var(--o)}
 button.primary{background:var(--o);border-color:var(--o);color:#140a04}
@@ -77,7 +78,7 @@ body.side-on{padding-left:224px}
 button .mi,a .mi{margin-right:2px}
 .oc{display:grid;gap:2px;text-align:left;background:#111;border:1px solid rgba(74,222,128,.35);border-radius:12px;padding:10px 14px;min-width:240px;max-width:520px}
 .oc b{font-size:14px}.oc small{color:var(--m);font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc:hover{border-color:var(--ok)}
-.person{cursor:pointer}.person:hover{border-color:var(--o)}.person.on-now{border-color:rgba(74,222,128,.45)}
+.person{cursor:pointer}.person:hover{border-color:var(--o)}.person.on-now{border-color:rgba(74,222,128,.45)}.person.ver-ok{border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.05)}.person.ver-old{border-color:rgba(250,204,21,.6);background:rgba(250,204,21,.06)}
 .person .nums{display:flex;gap:14px;color:var(--m);font-size:12px;white-space:nowrap}.person .nums b{color:var(--w)}
 .od{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}
 .od .od-box{width:100%;max-width:640px;max-height:92vh;overflow-y:auto;background:var(--b2);border:1px solid var(--l);border-radius:16px;padding:20px}
@@ -160,6 +161,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <a href="#kits" data-sec="kits"><span class="ico"><i data-icon="id-card"></i></span>Media kits <span id="kitBadge" class="tag warn" hidden></span></a>
   <a href="#preguntas" data-sec="preguntas"><span class="ico"><i data-icon="bot"></i></span>Preguntas a Mila <span id="askBadge" class="tag warn" hidden></span></a>
   <a href="#correos" data-sec="correos"><span class="ico"><i data-icon="mail"></i></span>Correos</a>
+  <a href="#avisos" data-sec="avisos"><span class="ico"><i data-icon="send"></i></span>Avisos en vivo</a>
   <a href="#errores" data-sec="errores"><span class="ico"><i data-icon="bug"></i></span>Errores <span id="errBadge" class="tag warn" hidden></span></a>
   <a href="#sugerencias" data-sec="sugerencias"><span class="ico"><i data-icon="message-square"></i></span>Sugerencias <span id="feedbackNewBadge" class="tag warn" hidden></span></a>
 </nav>
@@ -231,7 +233,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 </section>
 
 <section id="ganancias">
-  <div class="eg-top"><button id="onlineCard" type="button" class="oc" title="Abrir En línea"><b><span class="dot on"></span> En línea ahora: <span id="onlineCardCount">0</span></b><small id="onlineCardNames">Nadie en este momento</small></button><div class="row"><button id="earningsCsv" type="button"><i data-icon="download"></i> Descargar para el contador</button><button id="earningsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
+  <div class="eg-top"><button id="onlineCard" type="button" class="oc" title="Abrir En línea"><b><span class="dot on"></span> En línea ahora: <span id="onlineCardCount">0</span></b><small id="onlineCardNames">Nadie en este momento</small></button><div class="row"><button id="paddleOpen" type="button" title="Abre las transacciones en Paddle"><i data-icon="arrow-up-right"></i> Ver en Paddle</button><button id="earningsCsv" type="button"><i data-icon="download"></i> Descargar para el contador</button><button id="earningsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
   <div class="eg-title"><div><h2>Ganancias</h2><div class="hint">Lo que cobra Paddle, lo que se va en impuestos, comisiones y reembolsos, y lo que te queda. Los pagos se guardan desde el 16 de noviembre de 2026.</div></div>
     <div class="eg-periods" id="earningsPeriods"><button type="button" data-period="month">Este mes</button><button type="button" data-period="last">Mes pasado</button><button type="button" data-period="3m">3 meses</button><button type="button" data-period="year">Este año</button><button type="button" data-period="all">Todo</button></div></div>
   <div id="earnings"><div class="empty">Cargando…</div></div>
@@ -244,6 +246,11 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <div id="fillMsg" class="hint" role="status"></div>
   <div id="sampleCards" class="cards" style="margin-top:12px"><div class="empty">Cargando…</div></div>
   <div id="sampleMsg" class="msg" role="status"></div>
+  <h3 style="margin-top:22px">Personas de confianza</h3>
+  <div class="hint">Pueden enviar marcas sin la captura de prueba. Igual te llegan aquí para que las apruebes.</div>
+  <div class="row" style="margin-top:8px"><input id="trustWho" placeholder="Usuario o correo" style="width:240px"><button id="trustAdd" type="button" class="primary">Agregar</button></div>
+  <div id="trustList" class="list" style="margin-top:8px"></div>
+  <div id="trustMsg" class="msg" role="status"></div>
 </section>
 
 <section id="kits">
@@ -280,6 +287,28 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <div id="mailMsg" class="msg" role="status"></div>
 </section>
 
+<section id="avisos">
+  <div class="head"><div><h2>Avisos en vivo</h2><div class="hint">Un mensaje que le sale a todos los que tienen la sesión iniciada, con el mismo diseño de las Novedades: en Creator Connections y al abrir la extensión. Sale en unos minutos, sin correo y sin actualizar la extensión. Cada persona lo cierra con «Entendido»; con «Enviar de nuevo» le vuelve a salir a todos (por ejemplo, en la mañana y otra vez una hora antes de la clase).</div></div>
+    <button id="annRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
+  <div class="grid2">
+    <div>
+      <h3>Nuevo aviso</h3>
+      <div class="row"><input id="annTitle" maxlength="120" placeholder="Título (por ejemplo: Clase en vivo hoy a las 8 pm)" style="flex:1;min-width:220px"></div>
+      <textarea id="annBody" maxlength="2000" rows="5" placeholder="Mensaje" style="width:100%;margin-top:8px"></textarea>
+      <div class="row" style="margin-top:8px"><input id="annLink" maxlength="500" placeholder="Enlace (Zoom, comunidad…) opcional, empieza con https://" style="flex:1;min-width:220px"><input id="annLinkLabel" maxlength="60" placeholder="Texto del botón (Entrar a Zoom)" style="width:210px"></div>
+      <div class="row" style="margin-top:8px"><input id="annLink2" maxlength="500" placeholder="Enlace de la comunidad (se guarda para el próximo aviso)" style="flex:1;min-width:220px"><input id="annLinkLabel2" maxlength="60" placeholder="Texto del botón (Unirme a la comunidad)" style="width:210px"></div>
+      <div class="row" style="margin-top:8px"><label class="hint">Empieza a salir (hora de Miami) <input id="annStart" type="datetime-local"></label><label class="hint">Sale de nuevo, como recordatorio <input id="annRemind" type="datetime-local"></label></div>
+      <div class="row" style="margin-top:8px"><label class="hint">Fecha y hora de la clase (hora de Miami) <input id="annUntil" type="datetime-local"></label><button id="annHourBefore" type="button" title="Pone el recordatorio 1 hora antes de la clase">Recordatorio 1 hora antes</button><button id="annPreview" type="button"><i data-icon="eye"></i> Vista previa</button><button id="annCreate" class="primary" type="button"><i data-icon="send"></i> Publicar aviso</button></div>
+      <div class="hint">Puedes poner hasta dos enlaces; el de la comunidad se rellena solo con el último que usaste. Todas las horas son de Miami. «Empieza a salir» vacío: sale apenas lo publicas. «Sale de nuevo»: a esa hora le vuelve a salir a todos, también a quien ya lo cerró. La fecha y hora de la clase: salen en el aviso con «(hora de Miami)» y a esa hora el aviso se cierra solo y ya no sale más. Déjala vacía para que salga hasta que lo apagues. Solo sale un aviso a la vez: el más reciente que la persona no haya cerrado.</div>
+      <div id="annMsg" class="msg" role="status"></div>
+    </div>
+    <div>
+      <h3>Avisos publicados</h3>
+      <div id="annList" class="list"><div class="empty">Cargando…</div></div>
+    </div>
+  </div>
+</section>
+
 <section id="errores">
   <div class="head"><div><h2>Errores</h2><div class="hint">Lo que falló en la extensión: en qué parte, el mensaje (limpio, sin datos privados), en qué versión y a quién le pasó. Los iguales se juntan. Toca a una persona para ver su ficha. Se guardan 30 días; llegan desde la próxima versión de la extensión.</div></div>
     <div class="row"><select id="errDays" aria-label="Periodo"><option value="1">Hoy</option><option value="7" selected>Últimos 7 días</option><option value="30">Últimos 30 días</option></select><button id="errRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div></div>
@@ -300,6 +329,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 <script src="lib/icons.js"></script>
 <script src="admin-web.js"></script>
 <script src="lib/mila-core.js"></script>
+<script src="news-poster.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

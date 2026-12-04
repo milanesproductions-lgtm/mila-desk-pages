@@ -152,7 +152,11 @@
         + `<div class="clist">${(open ? sorted : sorted.slice(0, PAGE)).map(codeRow).join('')}</div>`
         + (sorted.length > PAGE ? `<button type="button" class="more noprint" data-more="${key}">${open ? 'Mostrar menos' : `Mostrar todos (${sorted.length})`}</button>` : '');
     };
-    $('codes').innerHTML = (checkout.length ? `<p class="hint">Código para el plan anual (se escribe en la ventana de pago): ${checkout.map(x => `<code>${esc(x.code)}</code>`).join(' ')}</p>` : '')
+    // The annual-plan code first and big (owner, 2026-12-05): the small line was easy to miss. It is the
+    // code the owner sets in Administración → Afiliados; it never runs out and is not marked as given.
+    $('codes').innerHTML = checkout.map(x => `<div class="annual"><div class="annual-head"><small>Tu código del plan anual</small><code>${esc(x.code)}</code>`
+        + `<button type="button" class="primary noprint" data-copyannual="${esc(x.code)}">Copiar</button></div>`
+        + `<p><b>Este código no se canjea en la extensión.</b> La persona lo escribe en la página de pago de Mila.Desk, en la ventana donde pone la tarjeta, cuando elige el plan anual, y así queda ligada a ti. Sirve para todas las personas: no se gasta.</p></div>`).join('')
       + '<p class="hint noprint" id="copyMsg"></p>'
       + (!free.length ? '<div class="empty">No te quedan códigos libres.</div>'
         : !social.length ? group('todos', free, 'Tus códigos libres')
@@ -165,6 +169,11 @@
     const b = event.target.closest('button'); if (!b) return;
     if (b.dataset.filter !== undefined) { filter = b.dataset.filter; render(); return; }
     if (b.id === 'openCodes' || b.id === 'closeCodes') { codesView = b.id === 'openCodes'; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.copyannual) {
+      let done = true; try { await navigator.clipboard.writeText(b.dataset.copyannual); } catch { done = false; }
+      $('copyMsg').textContent = done ? `Copiado: ${b.dataset.copyannual}` : 'No se pudo copiar solo. Mantén presionado el código para copiarlo.';
+      return;
+    }
     if (b.dataset.more) { expanded.has(b.dataset.more) ? expanded.delete(b.dataset.more) : expanded.add(b.dataset.more); render(); return; }
     let send = false, unsend = !!b.dataset.unsend, copyFailed = false;
     if (b.dataset.copy) {

@@ -73,10 +73,13 @@
     const text = Number.isFinite(until) && until > Date.now() ? `Pago fallido · Premium hasta ${date(new Date(until).toISOString())}` : 'Pago fallido · sin Premium';
     return ` <span class="tag warn" title="Paddle sigue intentando cobrar; si lo logra, Premium vuelve solo">${icon('triangle-alert')} ${esc(text)}</span>`;
   }
+  // Registros (owner, 2026-12-05): no «Amazon: handle» line; a user icon next to the name opens her
+  // linked storefront (grey while not linked yet), and «Desligar» stays.
   function amazonLinkCell(r) {
-    const l = amazonLinks.get(r.user_id);
-    if (!l) return '';
-    return `<div class="small">${icon('shopping-cart')} Amazon: ${esc(l.handle || 'ligada')} <button type="button" data-unlink="${esc(r.user_id)}" data-unlink-name="${esc(r.username || r.email)}" title="La próxima vez que use Mila.Desk se liga a la cuenta de Amazon que tenga abierta">Desligar</button></div>`;
+    const l = amazonLinks.get(r.user_id), handle = String(l?.handle || '');
+    const link = handle ? ` <a href="https://www.amazon.com/shop/${encodeURIComponent(handle)}" target="_blank" rel="noopener" title="Ver su storefront (${esc(handle)})" aria-label="Ver su storefront">${icon('user')}</a>`
+      : ` <span class="hint" title="Todavía no ha ligado su storefront" style="opacity:.45">${icon('user')}</span>`;
+    return link + (l ? ` <button type="button" class="small" data-unlink="${esc(r.user_id)}" data-unlink-name="${esc(r.username || r.email)}" title="La próxima vez que use Mila.Desk se liga a la cuenta de Amazon que tenga abierta">Desligar</button>` : '');
   }
   async function unlinkAmazon(button) {
     if (!confirm(`¿Desligar a ${button.dataset.unlinkName} de su cuenta de Amazon? La próxima vez que use Mila.Desk se liga a la cuenta de Amazon que tenga abierta.`)) return;
@@ -136,7 +139,10 @@
     $('onlineViewHint').textContent = ONLINE_HINTS[onlineView] || '';
     const q = $('onlineSearch').value.trim().toLowerCase(), plan = $('onlinePlan').value;
     const list = people.filter(ONLINE_VIEWS[onlineView][0]).filter(p => (!plan || p.plan === plan) && (!q || String(p.username).toLowerCase().includes(q)));
-    $('onlineList').innerHTML = list.length ? list.slice(0, 300).map(p => `<div class="item person ${p.online ? 'on-now' : ''}" data-person="${esc(p.user_id)}" role="button" tabindex="0">
+    // Green: the store version or newer; yellow: older (owner, 2026-12-05). Without a version, no color.
+    const store = MilaCore.STORE_VERSION || '';
+    const verClass = p => !store || !p.version ? '' : MilaCore.compareVersions(p.version, store) < 0 ? 'ver-old' : 'ver-ok';
+    $('onlineList').innerHTML = list.length ? list.slice(0, 300).map(p => `<div class="item person ${p.online ? 'on-now' : ''} ${verClass(p)}" title="${verClass(p) === 'ver-old' ? `Versión vieja: la de la tienda es ${esc(store)}` : ''}" data-person="${esc(p.user_id)}" role="button" tabindex="0">
         <div><b>${p.online ? '<span class="dot on"></span> ' : ''}${esc(p.username || 'Sin usuario')}</b> ${partnerTag(p.user_id) || `<span class="tag">${esc(MilaCore.PLAN_LABELS[p.plan])}</span>${p.mentor ? ` <span class="tag">de ${esc(p.mentor)}</span>` : ''}`}
           <small>Última vez: ${esc(agoText(p.at))}${p.version ? ' · versión ' + esc(p.version) : ''}</small></div>
         <div class="nums"><span><b>${p.visitsToday}</b> hoy</span><span><b>${p.visitsWeek}</b> semana</span><span><b>${p.visitsTotal}</b> total</span></div></div>`).join('')
@@ -145,7 +151,7 @@
   // Uso de herramientas (owner, 2026-11-30): what ⏱ Tiempo ahorrado counts on her computers and the
   // videos she sent, from her cloud copy (25.56.0 or newer). Other clicks are not counted yet.
   // The web admin's copy of mila-core may be older, hence the fallback list (same as MilaCore.TIME_SAVED).
-  const USAGE_KINDS = MilaCore.TIME_SAVED || [['savedMessage', 'Mensajes predeterminados'], ['outreach', 'Mensajes a marcas (también Insistir)'], ['accept', 'Campañas aceptadas'], ['videoSend', 'Videos enviados a campañas'], ['analysis', 'Conversaciones revisadas en el análisis'], ['collab', 'Colaboraciones marcadas'], ['download', 'Videos descargados'], ['pin', 'Pines de Pinterest']];
+  const USAGE_KINDS = MilaCore.TIME_SAVED || [['savedMessage', 'Mensajes predeterminados'], ['outreach', 'Escribir a marcas (también Insistir)'], ['accept', 'Campañas aceptadas'], ['videoSend', 'Videos enviados a campañas'], ['analysis', 'Conversaciones revisadas en el análisis'], ['collab', 'Colaboraciones marcadas'], ['download', 'Videos descargados'], ['pin', 'Pines de Pinterest']];
   function usageHtml(use) {
     const counts = use?.counts || {}, rows = USAGE_KINDS.map(([k, label]) => [label, Number(counts[k]) || 0]).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1]);
     const vids = Number(use?.videos_total) || 0;
@@ -169,7 +175,7 @@
     catch (error) { box.innerHTML = `<div class="od-box"><div class="empty">${esc(error.message)}</div><button type="button" data-odclose>Cerrar</button></div>`; return; }
     const days = Array.isArray(d.days) ? d.days : [], max = Math.max(1, ...days.map(x => Number(x.visits) || 0));
     const mins = m => { m = Number(m) || 0; return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
-    const latest = MilaCore.RELEASE_NOTES?.[0]?.version || '';
+    const latest = MilaCore.STORE_VERSION || MilaCore.RELEASE_NOTES?.[0]?.version || '';
     const old = latest && p.version && MilaCore.compareVersions(p.version, latest) < 0;
     const sub = subStates.get(id), row = signups.find(r => r.user_id === id);
     const until = sub?.access_until || row?.expires_at;
@@ -194,7 +200,7 @@
         ${p.mentor ? `<span>La trajo</span><b>${esc(p.mentor)}</b>` : ''}
         <span>Se registró</span><b>${esc(date(p.createdAt))}</b>
         <span>Primera visita guardada</span><b>${esc(date(d.first_seen))}</b>
-        <span>Versión</span><b>${esc(d.version || p.version || '—')}${old ? ` <span class="tag warn">vieja: la nueva es ${esc(latest)}</span>` : ''}</b>
+        <span>Versión</span><b>${esc(d.version || p.version || '—')}${old ? ` <span class="tag warn">vieja: la de la tienda es ${esc(latest)}</span>` : ''}</b>
         <span>Amazon</span><b>${esc(p.handle || (id === me ? 'no se liga (administradora)' : 'sin ligar'))}</b>
       </div>
       <div class="row" style="margin-top:14px">${sf}</div>
@@ -290,7 +296,7 @@
       const button = self ? '<span class="tag">Tú</span>' : hasAccess(r)
         ? `<button type="button" data-grant-email="${esc(r.email)}" data-grant-name="${esc(r.username || r.email)}">Cambiar fecha</button>`
         : `<button type="button" class="primary" data-grant-email="${esc(r.email)}" data-grant-name="${esc(r.username || r.email)}" data-grant-unconfirmed="${r.email_confirmed ? '' : '1'}">Dar acceso</button>`;
-      return `<tr><td><b>${esc(r.username || 'Sin usuario')}</b>${mentorTag(r.user_id)}${amazonLinkCell(r)}</td><td class="small">${esc(r.email)}</td><td class="small">${esc(date(r.created_at))}</td>`
+      return `<tr><td><b>${esc(r.username || 'Sin usuario')}</b>${amazonLinkCell(r)}${mentorTag(r.user_id)}</td><td class="small">${esc(r.email)}</td><td class="small">${esc(date(r.created_at))}</td>`
         + `<td>${r.email_confirmed ? '<span class="tag ok">Confirmado</span>' : '<span class="tag warn">Pendiente</span>'}</td>`
         + `<td>${hasAccess(r) ? `<span class="tag ok">${esc(accessText(r))}</span>` : '<span class="tag">Gratis</span>'}${failedTag(r)}</td><td>${button}</td></tr>`;
     }).join('') : `<tr><td colspan="6" class="empty">${q ? 'No hay cuentas que coincidan.' : signupView === 'hoy' ? 'Nadie se ha registrado hoy todavía. Toca otro número o busca arriba para ver cuentas de otros días.' : 'No hay cuentas en este grupo.'}</td></tr>`;
@@ -352,7 +358,9 @@
       const active = !g.expires_at || Date.parse(g.expires_at) > Date.now();
       const detail = [withMentor(MilaCore.describeAccess({ active, plan: g.plan, expires_at: g.expires_at }), g), g.source === 'codigo_beta' && g.beta_code ? g.beta_code : g.source === 'admin' ? '' : SOURCE_LABELS[g.source] || '', emails.get(g.user_id), g.note].filter(Boolean).join(' · ');
       return `<div class="item"><div class="${active ? '' : 'off'}"><b>${esc(g.username || 'Usuario sin nombre')}</b>${mentorTag(g.user_id)}<small>${esc(detail)}</small></div>`
-        + `<div class="actions"><button type="button" class="danger" data-revoke="${esc(g.user_id)}" data-name="${esc(g.username || 'este usuario')}">Quitar</button></div></div>`;
+        // A gift (not a subscription, which Paddle handles) can change its end date here (owner, 2026-12-05).
+        + `<div class="actions">${g.plan === 'regalo' ? `<input type="date" data-gdate value="${esc(g.expires_at ? new Date(g.expires_at).toLocaleDateString('en-CA') : '')}" title="Regalo hasta"><button type="button" data-gchange="${esc(emails.get(g.user_id) || g.username || '')}" data-note="${esc(g.note || '')}" data-name="${esc(g.username || 'este usuario')}">Cambiar fecha</button>` : ''}`
+        + `<button type="button" class="danger" data-revoke="${esc(g.user_id)}" data-name="${esc(g.username || 'este usuario')}">Quitar</button></div></div>`;
     }).join('') : `<div class="hint">${q ? 'Nadie coincide con esa búsqueda.' : 'Nadie tiene acceso todavía, aparte de ti.'}</div>`;
   }
   async function grantAccess() {
@@ -445,6 +453,14 @@
         await loadAccess();
       }
       else if (b.dataset.code) { await rpc('admin_set_beta_code_active', { p_code: b.dataset.code, p_active: b.dataset.active === '1' }); await loadAccess(); }
+      else if (b.dataset.gchange !== undefined) {
+        if (!b.dataset.gchange) { msg.textContent = 'No encontré su correo ni su usuario: cámbiala desde Registros.'; return; }
+        const until = b.closest('.actions')?.querySelector('[data-gdate]')?.value || '';
+        const r = await rpc('admin_grant_access', { p_who: b.dataset.gchange, p_expires_at: endOfDay(until), p_note: b.dataset.note || null });
+        if (!r?.ok) { msg.textContent = r?.reason === 'ambiguous' ? 'Hay más de una cuenta con ese usuario: cámbiala desde Registros con el correo.' : 'No se encontró la cuenta.'; return; }
+        msg.textContent = `Regalo de ${b.dataset.name}${until ? ` hasta el ${until.split('-').reverse().join('/')}` : ' sin fecha de fin'}.`;
+        await Promise.all([loadAccess(), loadSignups()]);
+      }
       else if (b.dataset.revoke) {
         if (!confirm(`¿Quitar el acceso a ${b.dataset.name}?`)) return;
         await rpc('admin_revoke_access', { p_user_id: b.dataset.revoke });
@@ -523,7 +539,7 @@
   }
   const mentorAccount = name => mentorAccounts.find(a => a.name.toLowerCase() === name.toLowerCase()) || null;
   // Influencer gets a phone and a type tag next to the name (owner's request, 2026-11-23).
-  const partnerBadge = kind => kind === 'mila' ? { icon: icon('gift'), tag: ' <span class="tag">Regalo de Mila.Desk</span>' } : kind === 'influencer' ? { icon: icon('smartphone'), tag: ' <span class="tag">Influencer</span>' } : { icon: icon('graduation-cap'), tag: ' <span class="tag">Mentor</span>' };
+  const partnerBadge = kind => kind === 'mila' ? { icon: icon('gift'), tag: ' <span class="tag">Administración · Mila.Desk</span>' } : kind === 'influencer' ? { icon: icon('smartphone'), tag: ' <span class="tag">Influencer</span>' } : { icon: icon('graduation-cap'), tag: ' <span class="tag">Mentor</span>' };
   // In «En línea», a mentor or influencer shows what she is instead of her plan (owner, 2026-12-01).
   const partnerTag = userId => {
     const a = mentorAccounts.find(x => x.user_id === userId); if (!a) return '';
@@ -569,7 +585,7 @@
           students: uniqueStudents(mentorStudents.filter(s => String(s.mentor || '').toLowerCase() === key)), mentor: mentorRows.find(m => m.name.toLowerCase() === key) || null, now, kind: mentorRows.find(m => m.name.toLowerCase() === key)?.kind, firstPaidAt: firstPaidOf(key) });
         const warn = sum.alerts.filter(a => a.kind === 'warn').length;
         const acc = mentorAccount(name), badge = partnerBadge(mentorRows.find(m => m.name.toLowerCase() === key)?.kind);
-        return `<div class="item"><div><b>${badge.icon} ${esc(name)}</b>${badge.tag}<small>${acc ? `${icon('user')} ${esc(acc.username || acc.email || '')} · ` : `${icon('user')} sin cuenta vinculada · `}${sum.count.pagando} pagando · ${sum.count.gratis} en periodo gratis · ${sum.used} de ${sum.codes} códigos usados${warn ? ` · ${icon('triangle-alert')} ${warn} ${warn === 1 ? 'aviso' : 'avisos'}` : ''}</small></div>`
+        return `<div class="item"><div><b>${badge.icon} ${esc(name)}</b>${badge.tag}<small>${mentorRows.find(m => m.name.toLowerCase() === key)?.kind === 'mila' ? 'Códigos que da Mila.Desk directamente · ' : acc ? `${icon('user')} ${esc(acc.username || acc.email || '')} · ` : `${icon('user')} sin cuenta vinculada · `}${sum.count.pagando} pagando · ${sum.count.gratis} en periodo gratis · ${sum.used} de ${sum.codes} códigos usados${warn ? ` · ${icon('triangle-alert')} ${warn} ${warn === 1 ? 'aviso' : 'avisos'}` : ''}</small></div>`
           + `<div class="actions"><button type="button" class="primary" data-mopen="${esc(name)}">Abrir ${icon('arrow-right')}</button></div></div>`;
       }).join('');
       return;
@@ -602,7 +618,7 @@
           <div>
             <h3>Alianza</h3>
             <div class="row"><label class="hint" title="Desde aquí cuenta su año de Premium gratis. Los meses de la alianza cuentan desde la primera suscripción pagada.">Entró el <input type="date" data-mstart value="${esc(mentor?.started_at || '')}"></label>
-              <label class="hint">Tipo <select data-mkind>${[['mentora', 'Mentor'], ['influencer', 'Influencer'], ['mila', 'Regalo de Mila.Desk']].map(([v, t]) => `<option value="${v}"${(mentor?.kind || 'mentora') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+              <label class="hint">Tipo <select data-mkind>${[['mentora', 'Mentor'], ['influencer', 'Influencer'], ['mila', 'Administración (Mila.Desk)']].map(([v, t]) => `<option value="${v}"${(mentor?.kind || 'mentora') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
               <label class="hint"><input type="checkbox" data-mactive ${mentor?.active === false ? '' : 'checked'}> Vigente</label>
               ${sum.endsAt ? `<span class="hint">Termina el ${esc(new Date(sum.endsAt).toLocaleDateString('es-DO'))}</span>` : ''}</div>
             <textarea data-mnotes rows="2" maxlength="2000" placeholder="Notas privadas (contacto, acuerdos…)" style="width:100%;margin-top:8px">${esc(mentor?.notes || '')}</textarea>
@@ -647,7 +663,7 @@
     } catch (error) { $('earnings').innerHTML = `<div class="empty">${esc(error.status === 404 ? 'Falta aplicar en la base de datos la función de ganancias.' : error.message)}</div>`; }
   }
   // One section at a time, chosen in the menu on the left (owner's request 2026-11-29); Ganancias first.
-  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'preguntas', 'correos', 'errores', 'sugerencias'];
+  const SECTIONS = ['ganancias', 'enlinea', 'registros', 'accesos', 'mentoras', 'muestras', 'kits', 'preguntas', 'correos', 'avisos', 'errores', 'sugerencias'];
   let currentSection = '';
   function showSection(id) {
     if (!SECTIONS.includes(id)) id = 'ganancias';
@@ -810,7 +826,7 @@
       : `Plan mensual: 1–25 alumnos pagando en el mes: 25 %; 26–50: 30 %; 51–99: 35 %; 100 o más: 40 %, ${until6 ? `hasta el ${until6}` : 'durante 6 meses desde su primer cobro'}; después, 25 % fijo.`;
     const monthName = m => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric' });
     return `<h3>Comisiones</h3>
-      <div class="stats">${[[usd(c.owedCents), 'por pagarle'], [usd(c.earnedCents), 'ganado en total'], [usd(c.paidCents), 'ya pagado'], [usd(c.pendingCents), `en espera (${c.pendingCount} ${c.pendingCount === 1 ? 'cobro' : 'cobros'} de menos de 30 días)`]].map(([n, t]) => `<div class="stat"><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join('')}</div>
+      <div class="stats">${[[usd(c.pendingEstimateCents), `próximas comisiones, aprox. (${c.pendingCount} ${c.pendingCount === 1 ? 'cobro' : 'cobros'} de menos de 30 días)`], [usd(c.owedCents), 'por pagarle'], [usd(c.earnedCents), 'ganado en total'], [usd(c.paidCents), 'ya pagado']].map(([n, t]) => `<div class="stat"><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join('')}</div>
       <div class="hint">Sobre lo que te queda a ti de cada cobro (después del impuesto y la comisión de Paddle), menos reembolsos. Un cobro cuenta a los 30 días. ${kind === 'influencer' ? 'Influencer: una sola vez por persona, en su primer cobro: 5 USD si es mensual, 15 USD si es anual.' : `${monthlyRule} Plan anual: 25 USD fijos por cada año pagado (no cuenta para el porcentaje).`} Con menos de 25 USD por pagar, se acumula.</div>
       ${c.months.length ? `<div class="tablewrap"><table><thead><tr><th>Mes del cobro</th><th>Mensuales</th><th>Neto tuyo</th><th>%</th><th>Fijos (anual o influencer)</th><th>Comisión</th></tr></thead><tbody>${c.months.slice().reverse().map(m => `<tr><td>${esc(monthName(m.month))}</td><td>${m.students}</td><td>${esc(usd(m.netCents))}</td><td>${m.students ? Math.round(m.rate * 100) + ' %' : '—'}</td><td>${m.fixedCount ? `${m.fixedCount} · ${esc(usd(m.fixedCents))}` : '—'}</td><td><b>${esc(usd(m.commissionCents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="hint">Todavía no hay cobros con 30 días. Los pagos se guardan desde el 16 de noviembre de 2026.</div>'}
       <div class="row" style="margin-top:8px"><button type="button" class="${c.canPay ? 'primary' : ''}" data-mpayout="${esc(name)}" data-owed="${c.owedCents}">${icon('banknote')} Registrar un pago a ${esc(name)}</button>${c.canPay ? '' : c.owedCents > 0 ? '<span class="hint">Todavía no llega a 25 USD: se acumula para el próximo mes.</span>' : ''}</div>
@@ -1009,6 +1025,25 @@
     catch (error) { if (error.status !== 400) throw error; categoriesReady = false; approved = await request(`${base}${query}`); }
     $('fillBtn').hidden = !categoriesReady;
   }
+  // 🎁 Personas de confianza (owner, 2026-12-05): they send brands without the screenshot.
+  async function loadTrusted() {
+    try {
+      const rows = await rpc('admin_free_sample_trusted');
+      $('trustList').innerHTML = (Array.isArray(rows) && rows.length) ? rows.map(r => `<div class="item"><div><b>${esc(r.username || 'Sin usuario')}</b><small>${esc(r.email || '')} · desde ${esc(date(r.added_at))}</small></div><div class="actions"><button type="button" class="small" data-untrust="${esc(r.user_id)}">Quitar</button></div></div>`).join('')
+        : '<div class="empty">Nadie todavía: todas las personas envían la captura.</div>';
+    } catch (error) { $('trustList').innerHTML = ''; $('trustMsg').textContent = error.status === 404 ? 'Falta activar en la base de datos «Personas de confianza».' : error.message; }
+  }
+  async function setTrusted(who, on) {
+    $('trustMsg').textContent = '';
+    try {
+      const r = await rpc('admin_free_sample_trust', { p_who: who, p_on: on });
+      if (!r?.ok) { $('trustMsg').textContent = r?.reason === 'ambiguous' ? 'Hay más de una cuenta con ese dato: usa el correo.' : 'No se encontró esa cuenta.'; return; }
+      if (on) $('trustWho').value = '';
+      loadTrusted();
+    } catch (error) { $('trustMsg').textContent = error.status === 404 ? 'Falta activar en la base de datos «Personas de confianza».' : error.message; }
+  }
+  $('trustAdd').addEventListener('click', () => { const who = $('trustWho').value.trim(); if (who) setTrusted(who, true); });
+  $('trustList').addEventListener('click', e => { const b = e.target.closest('[data-untrust]'); if (b && confirm('¿Quitarla de personas de confianza? Tendrá que enviar la captura otra vez.')) setTrusted(b.dataset.untrust, false); });
   async function loadSamples() {
     const box = $('sampleCards'), msg = $('sampleMsg');
     msg.textContent = '';
@@ -1025,7 +1060,7 @@
       const cards = [];
       for (const row of rows) {
         const url = await proofUrl(row.proof_image_path).catch(() => '');
-        const proof = url ? `<img src="${esc(url)}" alt="Prueba de ${esc(row.brand_name)}">` : `<div class="hint">${row.proof_image_path ? 'No se pudo cargar la prueba.' : 'Sin prueba.'}</div>`;
+        const proof = url ? `<img src="${esc(url)}" alt="Prueba de ${esc(row.brand_name)}">` : `<div class="hint">${row.proof_image_path ? 'No se pudo cargar la prueba.' : 'Sin prueba (persona de confianza).'}</div>`;
         cards.push(`<div class="card" data-sample="${esc(row.id)}" data-brand="${esc(row.brand_name)}"><b>${esc(row.brand_name)}</b>`
           + `<div class="label">Enviado por</div><div>${esc(names.get(String(row.submitted_by)) || 'Sin usuario')} · <span class="hint">${esc(date(row.submitted_at))}</span></div>`
           + `<div class="label">Campañas</div><a href="${esc(MilaCore.freeSampleCampaignUrl(row.brand_name))}" target="_blank" rel="noopener">Ver campañas de ${esc(row.brand_name)} ${icon('arrow-up-right')}</a>`
@@ -1178,19 +1213,76 @@
       <div class="list">${Object.entries(MAIL_KINDS).map(([k, [name, when]]) => { const l = last(k), same = l && Date.now() - Date.parse(l.sent_at) < 3 * 864e5; return `<div class="item"><div><b>${esc(name)}</b><small>${esc(when)}${l ? ` Último: ${esc(date(l.sent_at))}.` : ''}</small></div><button type="button" data-mailsend="${k}" data-user="${esc(id)}" ${same || recent ? 'disabled' : ''}>${icon('send')} Enviar</button></div>`; }).join('')}</div>
       <div class="msg" data-mailmsg role="status"></div>`;
   }
+  // Avisos en vivo (owner, 2026-12-03): table announcements, only admins write (RLS).
+  let annRows = [];
+  const miami = iso => MilaCore.miamiText(iso);
+  async function loadAnnouncements() {
+    try {
+      const rows = await request('announcements?select=*&order=sent_at.desc&limit=30');
+      const now = Date.now();
+      annRows = rows;
+      // The community link stays filled in with the last one used (owner, 2026-12-03).
+      const last = rows.find(r => r.link2_url);
+      if (last && !$('annLink2').value) { $('annLink2').value = last.link2_url; $('annLinkLabel2').value = last.link2_label || ''; }
+      $('annList').innerHTML = rows.length ? rows.map(a => {
+        const expired = a.expires_at && Date.parse(a.expires_at) <= now;
+        const waiting = a.starts_at && Date.parse(a.starts_at) > now;
+        const state = !a.active ? '<span class="tag">Apagado</span>' : expired ? '<span class="tag">Terminó</span>' : waiting ? '<span class="tag warn">Programado</span>' : '<span class="tag ok">Saliendo</span>';
+        return `<div class="item"><div style="min-width:0"><b>${esc(a.title)}</b> ${state}<small style="white-space:pre-line">${esc(a.body)}</small>`
+          + [[a.link_url, a.link_label], [a.link2_url, a.link2_label]].filter(l => l[0]).map(([u, l]) => `<small><a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:#ff8a4c">${esc(l || u)}</a></small>`).join('')
+          + `<small>${a.starts_at ? 'Empieza ' + esc(miami(a.starts_at)) : 'Enviado ' + esc(miami(a.sent_at))}${a.remind_at ? ' · recordatorio ' + esc(miami(a.remind_at)) : ''}${a.expires_at ? ' · clase y cierre: ' + esc(miami(a.expires_at)) : ''} (hora de Miami)</small></div>`
+          + `<div class="row" style="flex:none"><button type="button" data-annpreview="${esc(a.id)}" title="Vista previa">${icon('eye')}</button><button type="button" data-annresend="${esc(a.id)}">${icon('repeat')} Enviar de nuevo</button>`
+          + `<button type="button" data-anntoggle="${esc(a.id)}" data-on="${a.active ? 1 : 0}">${a.active ? 'Apagar' : 'Encender'}</button>`
+          + `<button type="button" data-anndelete="${esc(a.id)}">${icon('trash-2')}</button></div></div>`;
+      }).join('') : '<div class="empty">Todavía no hay avisos.</div>';
+    } catch (error) { $('annList').innerHTML = `<div class="empty">${esc(error.status === 404 ? 'Falta crear en la base de datos la tabla de avisos.' : error.message)}</div>`; }
+  }
+  // Shows the notice exactly as people will see it (the same poster as on Creator Connections).
+  function previewAnnouncement(a) {
+    if (!globalThis.MilaNoticePoster) return;
+    const ok = u => /^https:\/\/\S+$/.test(u || '') ? u : '';
+    const link = ok(a.link_url), link2 = ok(a.link2_url);
+    MilaNoticePoster.preview({ until: a.expires_at || '', id: 'preview', title: a.title || 'Título del aviso', body: a.body || 'Aquí va tu mensaje.', link, linkLabel: link ? (a.link_label || '') : '', link2, link2Label: link2 ? (a.link2_label || '') : '', sent_at: '' });
+  }
+  async function createAnnouncement() {
+    const title = $('annTitle').value.trim(), body = $('annBody').value.trim();
+    const link = $('annLink').value.trim(), label = $('annLinkLabel').value.trim(), until = $('annUntil').value;
+    const link2 = $('annLink2').value.trim(), label2 = $('annLinkLabel2').value.trim();
+    const startIso = MilaCore.miamiToIso($('annStart').value), remindIso = MilaCore.miamiToIso($('annRemind').value);
+    if (!title || !body) { $('annMsg').textContent = 'Escribe el título y el mensaje.'; return; }
+    if ((link && !/^https:\/\/\S+$/.test(link)) || (link2 && !/^https:\/\/\S+$/.test(link2))) { $('annMsg').textContent = 'El enlace debe empezar con https:// y no llevar espacios.'; return; }
+    const untilIso = until ? MilaCore.miamiToIso(until) : null;
+    if (until && (!untilIso || Date.parse(untilIso) <= Date.now())) { $('annMsg').textContent = 'Esa fecha y hora (de Miami) ya pasó.'; return; }
+    if (remindIso && untilIso && Date.parse(remindIso) >= Date.parse(untilIso)) { $('annMsg').textContent = 'El recordatorio debe ser antes de la hora de la clase.'; return; }
+    if (remindIso && startIso && Date.parse(remindIso) <= Date.parse(startIso)) { $('annMsg').textContent = 'El recordatorio debe ser después de «Empieza a salir».'; return; }
+    $('annCreate').disabled = true;
+    try {
+      await request('announcements', { method: 'POST', body: { title, body, link_url: link || null, link_label: link ? (label || null) : null, ...(link2 ? { link2_url: link2, link2_label: label2 || null } : {}), expires_at: untilIso, ...(startIso ? { starts_at: startIso } : {}), ...(remindIso ? { remind_at: remindIso } : {}) }, prefer: 'return=minimal' });
+      for (const id of ['annTitle', 'annBody', 'annLink', 'annLinkLabel', 'annUntil', 'annStart', 'annRemind']) $(id).value = '';
+      $('annMsg').textContent = startIso ? 'Programado: empieza a salir a la hora que pusiste.' : 'Publicado. Le sale a todos en los próximos minutos.';
+      loadAnnouncements();
+    } catch (error) { $('annMsg').textContent = /link2/.test(error.message) ? 'Falta activar en la base de datos el segundo enlace.' : error.message; }
+    finally { $('annCreate').disabled = false; }
+  }
   async function loadErrors() {
     $('errMsg').textContent = '';
     try {
       const rows = await rpc('admin_client_errors', { p_days: Number($('errDays').value) || 7 });
-      const list = Array.isArray(rows) ? rows : [];
+      const all = Array.isArray(rows) ? rows : [];
+      // «Marcar como solucionado» (owner, 2026-12-05): solved ones go to the end and don't count, unless
+      // they happened again after being marked (last_at after resolved_at).
+      const solved = r => r.resolved_at && Date.parse(r.last_at) <= Date.parse(r.resolved_at);
+      const list = all.filter(r => !solved(r)), done = all.filter(solved);
       const people = new Set(list.flatMap(r => (r.users || []).map(u => u.user_id)));
       $('errBadge').hidden = !list.length; $('errBadge').textContent = list.length || '';
       $('errStats').innerHTML = [[list.length, 'tipos de error'], [list.reduce((a, r) => a + (r.total || 0), 0), 'veces'], [people.size, 'personas']]
         .map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('');
-      $('errList').innerHTML = list.length ? list.map(r => `<div class="fb"><div class="fb-top"><div><span class="tag warn">${esc(errPlace(r.place))}</span> <span class="tag">${r.total} ${r.total === 1 ? 'vez' : 'veces'} · ${r.people} ${r.people === 1 ? 'persona' : 'personas'}</span></div><div class="fb-meta">Última: ${esc(date(r.last_at))}</div></div>`
+      const card = (r, isDone) => `<div class="fb"${isDone ? ' style="opacity:.6"' : ''}><div class="fb-top"><div><span class="tag ${isDone ? 'ok' : 'warn'}">${esc(errPlace(r.place))}</span> <span class="tag">${r.total} ${r.total === 1 ? 'vez' : 'veces'} · ${r.people} ${r.people === 1 ? 'persona' : 'personas'}</span>${isDone ? ' <span class="tag ok">Solucionado</span>' : r.resolved_at ? ' <span class="tag warn">Volvió a pasar</span>' : ''}</div><div class="fb-meta">Última: ${esc(date(r.last_at))}</div></div>`
         + `<div class="fb-text">${esc(r.message)}</div>`
-        + `<div class="fb-meta">${(r.versions || []).length ? 'Versión ' + esc(r.versions.join(', ')) + ' · ' : ''}${(r.users || []).map(u => `<a href="#" data-err-person="${esc(u.user_id)}">${esc(u.username || 'Sin usuario')}</a>`).join(', ')}</div></div>`).join('')
-        : '<div class="empty">No hubo errores en este periodo.</div>';
+        + `<div class="fb-meta">${(r.versions || []).length ? 'Versión ' + esc(r.versions.join(', ')) + ' · ' : ''}${(r.users || []).map(u => `<a href="#" data-err-person="${esc(u.user_id)}">${esc(u.username || 'Sin usuario')}</a>`).join(', ')}</div>`
+        + `<div class="row" style="margin-top:8px"><button type="button" class="small" data-err-resolve="${isDone ? '0' : '1'}" data-place="${esc(r.place)}" data-message="${esc(r.message)}">${isDone ? 'Quitar «solucionado»' : `${icon('check')} Marcar como solucionado`}</button></div></div>`;
+      $('errList').innerHTML = (list.length ? list.map(r => card(r, false)).join('') : '<div class="empty">No hay errores sin solucionar en este periodo.</div>')
+        + (done.length ? `<h3 style="margin-top:16px">Solucionados (${done.length})</h3>` + done.map(r => card(r, true)).join('') : '');
     } catch (error) {
       $('errList').innerHTML = '';
       $('errMsg').textContent = error.status === 404 ? 'Falta aplicar en la base de datos la función de errores.' : error.message;
@@ -1285,7 +1377,7 @@
       $('who').textContent = 'Solo tú ves esta página. Cada acción se comprueba también en la base de datos.';
       $('app').hidden = false; $('sectionsNav').hidden = false; document.body.classList.add('side-on');
       showSection(location.hash.slice(1));
-      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors(), loadMail()]);
+      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadTrusted(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors(), loadMail(), loadAnnouncements()]);
       setInterval(() => { if (!document.hidden) loadOnline(); }, 60000);
     } catch (error) {
       $('who').textContent = '';
@@ -1302,6 +1394,12 @@
   $('askFixes').addEventListener('click', askListClick);
   $('errRefresh').addEventListener('click', loadErrors);
   $('errDays').addEventListener('change', loadErrors);
+  $('errList').addEventListener('click', async e => {
+    const r = e.target.closest('[data-err-resolve]'); if (!r) return;
+    r.disabled = true;
+    try { await rpc('admin_error_resolve', { p_place: r.dataset.place, p_message: r.dataset.message, p_resolved: r.dataset.errResolve === '1' }); await loadErrors(); }
+    catch (error) { r.disabled = false; $('errMsg').textContent = error.status === 404 ? 'Falta activar en la base de datos «Marcar como solucionado».' : error.message; }
+  });
   $('errList').addEventListener('click', e => { const a = e.target.closest('[data-err-person]'); if (!a) return; e.preventDefault(); if (people.some(p => p.user_id === a.dataset.errPerson)) openPerson(a.dataset.errPerson); else $('errMsg').textContent = 'Esa persona no sale en «En línea» (no ha abierto la extensión en estos días).'; });
   $('signupsRefresh').addEventListener('click', loadSignups);
   $('signupSearch').addEventListener('input', renderSignups);
@@ -1362,6 +1460,34 @@
   $('mailRows').addEventListener('click', e => { const b = e.target.closest('[data-mailperson]'); if (b) openPerson(b.dataset.mailperson, 'correos'); });
   $('ganancias').addEventListener('mouseover', earningsHover);
   $('earningsCsv').addEventListener('click', downloadEarningsCsv);
+  // Straight to Paddle's transaction list (owner, 2026-12-03).
+  $('annCreate').addEventListener('click', createAnnouncement);
+  // Reminder one hour before the class (the datetime-local value is Miami wall time: just subtract the hour).
+  $('annHourBefore').addEventListener('click', () => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec($('annUntil').value);
+    if (!m) { $('annMsg').textContent = 'Primero pon la fecha y hora de la clase.'; return; }
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 1, +m[5]));
+    $('annRemind').value = d.toISOString().slice(0, 16);
+    $('annMsg').textContent = '';
+  });
+  $('annPreview').addEventListener('click', () => previewAnnouncement({ title: $('annTitle').value.trim(), body: $('annBody').value.trim(), link_url: $('annLink').value.trim(), link_label: $('annLinkLabel').value.trim(), link2_url: $('annLink2').value.trim(), link2_label: $('annLinkLabel2').value.trim(), expires_at: MilaCore.miamiToIso($('annUntil').value) }));
+  $('annRefresh').addEventListener('click', loadAnnouncements);
+  $('annList').addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.annpreview) { const a = annRows.find(r => r.id === b.dataset.annpreview); if (a) previewAnnouncement(a); return; }
+    const id = b.dataset.annresend || b.dataset.anntoggle || b.dataset.anndelete; if (!id) return;
+    if (b.dataset.anndelete && !confirm('¿Borrar este aviso? Ya no le saldrá a nadie.')) return;
+    b.disabled = true;
+    try {
+      const path = `announcements?id=eq.${encodeURIComponent(id)}`;
+      if (b.dataset.annresend) await request(path, { method: 'PATCH', body: { sent_at: new Date().toISOString(), active: true }, prefer: 'return=minimal' });
+      else if (b.dataset.anntoggle) await request(path, { method: 'PATCH', body: { active: b.dataset.on !== '1' }, prefer: 'return=minimal' });
+      else await request(path, { method: 'DELETE', prefer: 'return=minimal' });
+      $('annMsg').textContent = b.dataset.annresend ? 'Enviado de nuevo: le vuelve a salir a todos, también a quien ya lo cerró.' : '';
+      loadAnnouncements();
+    } catch (error) { $('annMsg').textContent = error.message; b.disabled = false; }
+  });
+  $('paddleOpen').addEventListener('click', () => window.open('https://vendors.paddle.com/transactions-v2', '_blank', 'noopener'));
   $('samplesRefresh').addEventListener('click', loadSamples);
   $('sampleCards').addEventListener('click', e => { const b = e.target.closest('[data-review]'); if (b) review(b); });
   $('fillBtn').addEventListener('click', fillCategories);
