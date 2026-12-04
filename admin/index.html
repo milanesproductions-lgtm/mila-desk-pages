@@ -41,6 +41,14 @@ td.small{color:var(--m);font-size:12px}
 .tag.ok{background:rgba(74,222,128,.13);color:var(--ok)}.tag.warn{background:var(--o-soft);color:#ffb37a}
 .list{display:grid;gap:8px;margin-top:10px}
 .item{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#111;border:1px solid #262626;border-radius:11px;padding:11px 13px}
+.ann-item{flex-direction:column;align-items:stretch;gap:10px}
+.ann-mini{display:flex;flex-direction:column;gap:5px;text-align:left;font:inherit;color:#fbf6f1;cursor:pointer;padding:16px 18px;border-radius:14px;border:1px solid rgba(255,244,235,.15);background:radial-gradient(120% 90% at 100% 0,rgba(255,88,0,.28),transparent 55%),linear-gradient(135deg,#1a1512,#120e0c)}
+.ann-mini:hover{border-color:#ff8a4c}.ann-mini .lab{font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#ff8a4c}
+.ann-mini .tt{font:900 18px/1.15 "Arial Black",Helvetica,sans-serif}.ann-mini .when{color:#ff8a4c;font-weight:700;font-size:12px}
+.ann-mini .bd{color:#e2d9d2;font-size:12.5px;white-space:pre-line;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
+.ann-mini .pl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-size:12px}.ann-mini .pl b{flex-basis:100%}
+.ann-mini .pl i{font-style:normal;font-weight:700;padding:5px 10px;border-radius:9px;border:1px solid rgba(255,138,76,.6);background:rgba(255,244,235,.06)}.ann-mini .pl i.on{background:#ff5800;color:#140a04;border-color:#ff5800}
+.ann-when small{display:inline;margin-left:4px}.ann-actions{flex-wrap:wrap;gap:6px}.ann-actions button{padding:6px 10px;font-size:12px}.ann-stats{margin:0}.ann-stats .stat{min-width:0;flex:1 1 90px;padding:8px 10px}.ann-stats .stat b{font-size:18px}
 .item small{display:block;color:var(--m);font-size:12px;margin-top:2px}.item .off{opacity:.5}
 .actions{display:flex;gap:6px;flex-wrap:wrap}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
@@ -298,8 +306,14 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
       <div class="row" style="margin-top:8px"><input id="annLink" maxlength="500" placeholder="Enlace (Zoom, comunidad…) opcional, empieza con https://" style="flex:1;min-width:220px"><input id="annLinkLabel" maxlength="60" placeholder="Texto del botón (Entrar a Zoom)" style="width:210px"></div>
       <div class="row" style="margin-top:8px"><input id="annLink2" maxlength="500" placeholder="Enlace de la comunidad (se guarda para el próximo aviso)" style="flex:1;min-width:220px"><input id="annLinkLabel2" maxlength="60" placeholder="Texto del botón (Unirme a la comunidad)" style="width:210px"></div>
       <div class="row" style="margin-top:8px"><label class="hint">Empieza a salir (hora de Miami) <input id="annStart" type="datetime-local"></label><label class="hint">Sale de nuevo, como recordatorio <input id="annRemind" type="datetime-local"></label></div>
+      <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input id="annPollOn" type="checkbox"> Agregar encuesta (una pregunta con botones para responder)</label>
+      <div id="annPoll" hidden>
+        <div class="row" style="margin-top:6px"><input id="annPollQ" maxlength="200" placeholder="Pregunta (opcional), por ejemplo: ¿Vas a entrar a la clase de hoy?" style="flex:1;min-width:220px"></div>
+        <div class="row" style="margin-top:6px"><input data-annopt maxlength="60" value="Voy a asistir" placeholder="Respuesta 1" style="flex:1;min-width:140px"><input data-annopt maxlength="60" value="No puedo ir" placeholder="Respuesta 2" style="flex:1;min-width:140px"></div>
+        <div class="row" style="margin-top:6px"><input data-annopt maxlength="60" placeholder="Respuesta 3 (opcional)" style="flex:1;min-width:140px"><input data-annopt maxlength="60" placeholder="Respuesta 4 (opcional)" style="flex:1;min-width:140px"></div>
+      </div>
       <div class="row" style="margin-top:8px"><label class="hint">Fecha y hora de la clase (hora de Miami) <input id="annUntil" type="datetime-local"></label><button id="annHourBefore" type="button" title="Pone el recordatorio 1 hora antes de la clase">Recordatorio 1 hora antes</button><button id="annPreview" type="button"><i data-icon="eye"></i> Vista previa</button><button id="annCreate" class="primary" type="button"><i data-icon="send"></i> Publicar aviso</button></div>
-      <div class="hint">Puedes poner hasta dos enlaces; el de la comunidad se rellena solo con el último que usaste. Todas las horas son de Miami. «Empieza a salir» vacío: sale apenas lo publicas. «Sale de nuevo»: a esa hora le vuelve a salir a todos, también a quien ya lo cerró. La fecha y hora de la clase: salen en el aviso con «(hora de Miami)» y a esa hora el aviso se cierra solo y ya no sale más. Déjala vacía para que salga hasta que lo apagues. Solo sale un aviso a la vez: el más reciente que la persona no haya cerrado.</div>
+      <div class="hint">Puedes poner hasta dos enlaces; el de la comunidad se rellena solo con el último que usaste. Todas las horas son de Miami. «Empieza a salir» vacío: sale apenas lo publicas. «Sale de nuevo»: a esa hora le vuelve a salir a todos, también a quien ya lo cerró. La fecha y hora de la clase: salen en el aviso con «(hora de Miami)» y a esa hora el aviso se cierra solo y ya no sale más. Déjala vacía para que salga hasta que lo apagues. Solo sale un aviso a la vez: el más reciente que la persona no haya cerrado. La encuesta lleva de 2 a 4 respuestas; al responder, el aviso se cierra. Las respuestas solo llegan desde la versión 25.60.0.</div>
       <div id="annMsg" class="msg" role="status"></div>
     </div>
     <div>

@@ -1216,12 +1216,27 @@
   // Avisos en vivo (owner, 2026-12-03): table announcements, only admins write (RLS).
   let annRows = [];
   const miami = iso => MilaCore.miamiText(iso);
+  // 📣 Who it reached, who read it and the poll answers, as small tiles (owner, 2026-12-05).
   function statsHtml(st, a) {
     if (!st) return '';
-    const names = (st.people || []).map(p => `${esc(p.username || 'Sin usuario')}${p.attending === true ? ' (va)' : p.attending === false ? ' (no va)' : ''}`);
-    const nums = [`Le pudo salir a ${st.reached} ${st.reached === 1 ? 'persona' : 'personas'} (aprox.)`, `lo ${st.reads === 1 ? 'leyó 1' : `leyeron ${st.reads}`}`];
-    if (a.expires_at) nums.push(`<b style="color:#4ade80">van a asistir: ${st.yes}</b>`, `no pueden: ${st.no}`);
-    return `<small>${nums.join(' · ')}</small>${names.length ? `<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">Ver quién lo leyó (${names.length})</summary><small>${names.join(', ')}</small></details>` : ''}`;
+    const poll = MilaCore.announcementPoll(a.poll);
+    const tile = (n, t, on) => `<div class="stat"${on ? ' style="border-color:#1f6b3a"' : ''}><b${on ? ' style="color:#4ade80"' : ''}>${n}</b><span>${t}</span></div>`;
+    const tiles = [tile(st.reached, 'le pudo salir (aprox.)'), tile(st.reads, st.reads === 1 ? 'lo leyó' : 'lo leyeron'),
+      ...(poll ? poll.options.map((o, i) => tile((st.choices || [])[i] || 0, esc(o), !i)) : [])];
+    const names = (st.people || []).map(p => `${esc(p.username || 'Sin usuario')}${poll && poll.options[p.choice] ? ` (${esc(poll.options[p.choice])})` : ''}`);
+    return `<div class="stats ann-stats">${tiles.join('')}</div>${names.length ? `<details class="ans"><summary>Ver quién lo leyó (${names.length})</summary><small>${names.join(', ')}</small></details>` : ''}`;
+  }
+  // The notice in small, as people see it (owner, 2026-12-05); a click opens the full preview.
+  function miniHtml(a) {
+    const poll = MilaCore.announcementPoll(a.poll);
+    const links = [[a.link_url, a.link_label], [a.link2_url, a.link2_label]].filter(l => /^https:\/\/\S+$/.test(l[0] || ''));
+    return `<button type="button" class="ann-mini" data-annpreview="${esc(a.id)}" title="Ver el aviso en grande">`
+      + `<span class="lab">Aviso de Mila.Desk</span><b class="tt">${esc(a.title)}</b>`
+      + (a.expires_at ? `<span class="when">${esc(miami(a.expires_at))} (hora de Miami)</span>` : '')
+      + `<span class="bd">${esc(a.body)}</span>`
+      + (poll ? `<span class="pl">${poll.q ? `<b>${esc(poll.q)}</b>` : ''}${poll.options.map((o, i) => `<i${i ? '' : ' class="on"'}>${esc(o)}</i>`).join('')}</span>` : '')
+      + (links.length ? `<span class="pl">${links.map(([u, l], i) => `<i${i ? '' : ' class="on"'}>${esc(l || 'Abrir enlace')}</i>`).join('')}</span>` : '')
+      + `</button>`;
   }
   async function loadAnnouncements() {
     try {
@@ -1237,12 +1252,12 @@
         const expired = a.expires_at && Date.parse(a.expires_at) <= now;
         const waiting = a.starts_at && Date.parse(a.starts_at) > now;
         const state = !a.active ? '<span class="tag">Apagado</span>' : expired ? '<span class="tag">Terminó</span>' : waiting ? '<span class="tag warn">Programado</span>' : '<span class="tag ok">Saliendo</span>';
-        return `<div class="item"><div style="min-width:0"><b>${esc(a.title)}</b> ${state}<small style="white-space:pre-line">${esc(a.body)}</small>`
-          + [[a.link_url, a.link_label], [a.link2_url, a.link2_label]].filter(l => l[0]).map(([u, l]) => `<small><a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:#ff8a4c">${esc(l || u)}</a></small>`).join('')
-          + `<small>${a.starts_at ? 'Empieza ' + esc(miami(a.starts_at)) : 'Enviado ' + esc(miami(a.sent_at))}${a.remind_at ? ' · recordatorio ' + esc(miami(a.remind_at)) : ''}${a.expires_at ? ' · clase y cierre: ' + esc(miami(a.expires_at)) : ''} (hora de Miami)</small>${statsHtml(stats.get(a.id), a)}</div>`
-          + `<div class="row" style="flex:none"><button type="button" data-annpreview="${esc(a.id)}" title="Vista previa">${icon('eye')}</button><button type="button" data-annresend="${esc(a.id)}">${icon('repeat')} Enviar de nuevo</button>`
+        return `<div class="item ann-item">${miniHtml(a)}`
+          + `<div class="ann-when">${state} <small>${a.starts_at ? 'Empieza ' + esc(miami(a.starts_at)) : 'Enviado ' + esc(miami(a.sent_at))}${a.remind_at ? ' · recordatorio ' + esc(miami(a.remind_at)) : ''}${a.expires_at ? ' · se cierra ' + esc(miami(a.expires_at)) : ''} (hora de Miami)</small></div>`
+          + `<div class="row ann-actions"><button type="button" data-annpreview="${esc(a.id)}">${icon('eye')} Ver</button><button type="button" data-annresend="${esc(a.id)}">${icon('repeat')} Enviar de nuevo</button>`
           + `<button type="button" data-anntoggle="${esc(a.id)}" data-on="${a.active ? 1 : 0}">${a.active ? 'Apagar' : 'Encender'}</button>`
-          + `<button type="button" data-anndelete="${esc(a.id)}">${icon('trash-2')}</button></div></div>`;
+          + `<button type="button" data-anndelete="${esc(a.id)}" title="Eliminar">${icon('trash-2')} Eliminar</button></div>`
+          + `${statsHtml(stats.get(a.id), a)}</div>`;
       }).join('') : '<div class="empty">Todavía no hay avisos.</div>';
     } catch (error) { $('annList').innerHTML = `<div class="empty">${esc(error.status === 404 ? 'Falta crear en la base de datos la tabla de avisos.' : error.message)}</div>`; }
   }
@@ -1251,7 +1266,7 @@
     if (!globalThis.MilaNoticePoster) return;
     const ok = u => /^https:\/\/\S+$/.test(u || '') ? u : '';
     const link = ok(a.link_url), link2 = ok(a.link2_url);
-    MilaNoticePoster.preview({ until: a.expires_at || '', id: 'preview', title: a.title || 'Título del aviso', body: a.body || 'Aquí va tu mensaje.', link, linkLabel: link ? (a.link_label || '') : '', link2, link2Label: link2 ? (a.link2_label || '') : '', sent_at: '' });
+    MilaNoticePoster.preview({ poll: MilaCore.announcementPoll(a.poll), until: a.expires_at || '', id: 'preview', title: a.title || 'Título del aviso', body: a.body || 'Aquí va tu mensaje.', link, linkLabel: link ? (a.link_label || '') : '', link2, link2Label: link2 ? (a.link2_label || '') : '', sent_at: '' });
   }
   async function createAnnouncement() {
     const title = $('annTitle').value.trim(), body = $('annBody').value.trim();
@@ -1259,6 +1274,8 @@
     const link2 = $('annLink2').value.trim(), label2 = $('annLinkLabel2').value.trim();
     const startIso = MilaCore.miamiToIso($('annStart').value), remindIso = MilaCore.miamiToIso($('annRemind').value);
     if (!title || !body) { $('annMsg').textContent = 'Escribe el título y el mensaje.'; return; }
+    const poll = formPoll();
+    if (typeof poll === 'string') { $('annMsg').textContent = poll; return; }
     if ((link && !/^https:\/\/\S+$/.test(link)) || (link2 && !/^https:\/\/\S+$/.test(link2))) { $('annMsg').textContent = 'El enlace debe empezar con https:// y no llevar espacios.'; return; }
     const untilIso = until ? MilaCore.miamiToIso(until) : null;
     if (until && (!untilIso || Date.parse(untilIso) <= Date.now())) { $('annMsg').textContent = 'Esa fecha y hora (de Miami) ya pasó.'; return; }
@@ -1266,11 +1283,12 @@
     if (remindIso && startIso && Date.parse(remindIso) <= Date.parse(startIso)) { $('annMsg').textContent = 'El recordatorio debe ser después de «Empieza a salir».'; return; }
     $('annCreate').disabled = true;
     try {
-      await request('announcements', { method: 'POST', body: { title, body, link_url: link || null, link_label: link ? (label || null) : null, ...(link2 ? { link2_url: link2, link2_label: label2 || null } : {}), expires_at: untilIso, ...(startIso ? { starts_at: startIso } : {}), ...(remindIso ? { remind_at: remindIso } : {}) }, prefer: 'return=minimal' });
+      await request('announcements', { method: 'POST', body: { title, body, link_url: link || null, link_label: link ? (label || null) : null, ...(link2 ? { link2_url: link2, link2_label: label2 || null } : {}), expires_at: untilIso, ...(startIso ? { starts_at: startIso } : {}), ...(remindIso ? { remind_at: remindIso } : {}), ...(poll ? { poll } : {}) }, prefer: 'return=minimal' });
       for (const id of ['annTitle', 'annBody', 'annLink', 'annLinkLabel', 'annUntil', 'annStart', 'annRemind']) $(id).value = '';
+      $('annPollOn').checked = false; $('annPoll').hidden = true;
       $('annMsg').textContent = startIso ? 'Programado: empieza a salir a la hora que pusiste.' : 'Publicado. Le sale a todos en los próximos minutos.';
       loadAnnouncements();
-    } catch (error) { $('annMsg').textContent = /link2/.test(error.message) ? 'Falta activar en la base de datos el segundo enlace.' : error.message; }
+    } catch (error) { $('annMsg').textContent = /poll/.test(error.message) ? 'Falta activar en la base de datos las encuestas.' : /link2/.test(error.message) ? 'Falta activar en la base de datos el segundo enlace.' : error.message; }
     finally { $('annCreate').disabled = false; }
   }
   async function loadErrors() {
@@ -1479,7 +1497,8 @@
     $('annRemind').value = d.toISOString().slice(0, 16);
     $('annMsg').textContent = '';
   });
-  $('annPreview').addEventListener('click', () => previewAnnouncement({ title: $('annTitle').value.trim(), body: $('annBody').value.trim(), link_url: $('annLink').value.trim(), link_label: $('annLinkLabel').value.trim(), link2_url: $('annLink2').value.trim(), link2_label: $('annLinkLabel2').value.trim(), expires_at: MilaCore.miamiToIso($('annUntil').value) }));
+  $('annPreview').addEventListener('click', () => previewAnnouncement({ title: $('annTitle').value.trim(), body: $('annBody').value.trim(), link_url: $('annLink').value.trim(), link_label: $('annLinkLabel').value.trim(), link2_url: $('annLink2').value.trim(), link2_label: $('annLinkLabel2').value.trim(), expires_at: MilaCore.miamiToIso($('annUntil').value), poll: typeof formPoll() === 'object' ? formPoll() : null }));
+  $('annPollOn').addEventListener('change', () => { $('annPoll').hidden = !$('annPollOn').checked; });
   $('annRefresh').addEventListener('click', loadAnnouncements);
   $('annList').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;

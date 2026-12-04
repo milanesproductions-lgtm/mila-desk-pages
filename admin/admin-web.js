@@ -101,7 +101,8 @@
 
   // Real Chrome already has a non-configurable window.chrome (writable, without runtime on a web
   // page), so redefining it throws there; assigning works. defineProperty is only the fallback.
-  const runtime = { sendMessage, getURL: (path) => path };
+  // getManifest: news-poster.js reads it on load; on the web it only draws the notice preview.
+  const runtime = { sendMessage, getURL: (path) => path, getManifest: () => ({ version: "" }) };
   try { window.chrome = { runtime }; } catch {}
   if (window.chrome?.runtime !== runtime) {
     try { Object.defineProperty(window, "chrome", { configurable: true, writable: true, value: { runtime } }); } catch {}
