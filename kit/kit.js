@@ -110,10 +110,16 @@
     }).catch(error => { $('empty').textContent = String(error?.message || T('error')); });
     return;
   }
+  // 👀 One visit per browser a day (media_kit_view counts only a number per day, nothing about who).
+  function countVisit(slug) {
+    const key = 'mkv:' + slug, today = new Date().toISOString().slice(0, 10);
+    try { if (localStorage.getItem(key) === today) return; localStorage.setItem(key, today); } catch {}
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/media_kit_view`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_slug: slug }) }).catch(() => {});
+  }
   const slug = new URLSearchParams(location.search).get('u') || '';
   if (!/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(slug)) { $('empty').textContent = T('none'); return; }
   fetch(`${SUPABASE_URL}/rest/v1/rpc/get_media_kit`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_slug: slug }) })
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(d => { if (d && typeof d === 'object') draw(d, slug); else $('empty').textContent = T('none'); })
+    .then(d => { if (d && typeof d === 'object') { draw(d, slug); countVisit(slug); } else $('empty').textContent = T('none'); })
     .catch(() => { $('empty').textContent = T('error'); });
 })();
