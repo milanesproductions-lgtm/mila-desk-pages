@@ -1216,9 +1216,18 @@
   // Avisos en vivo (owner, 2026-12-03): table announcements, only admins write (RLS).
   let annRows = [];
   const miami = iso => MilaCore.miamiText(iso);
+  function statsHtml(st, a) {
+    if (!st) return '';
+    const names = (st.people || []).map(p => `${esc(p.username || 'Sin usuario')}${p.attending === true ? ' (va)' : p.attending === false ? ' (no va)' : ''}`);
+    const nums = [`Le pudo salir a ${st.reached} ${st.reached === 1 ? 'persona' : 'personas'} (aprox.)`, `lo ${st.reads === 1 ? 'leyó 1' : `leyeron ${st.reads}`}`];
+    if (a.expires_at) nums.push(`<b style="color:#4ade80">van a asistir: ${st.yes}</b>`, `no pueden: ${st.no}`);
+    return `<small>${nums.join(' · ')}</small>${names.length ? `<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">Ver quién lo leyó (${names.length})</summary><small>${names.join(', ')}</small></details>` : ''}`;
+  }
   async function loadAnnouncements() {
     try {
       const rows = await request('announcements?select=*&order=sent_at.desc&limit=30');
+      // 📣 Who it reached, who read it and who will attend (owner, 2026-12-05); missing before the migration.
+      const stats = new Map((await rpc('admin_announcement_stats').catch(() => []) || []).map(x => [x.id, x]));
       const now = Date.now();
       annRows = rows;
       // The community link stays filled in with the last one used (owner, 2026-12-03).
@@ -1230,7 +1239,7 @@
         const state = !a.active ? '<span class="tag">Apagado</span>' : expired ? '<span class="tag">Terminó</span>' : waiting ? '<span class="tag warn">Programado</span>' : '<span class="tag ok">Saliendo</span>';
         return `<div class="item"><div style="min-width:0"><b>${esc(a.title)}</b> ${state}<small style="white-space:pre-line">${esc(a.body)}</small>`
           + [[a.link_url, a.link_label], [a.link2_url, a.link2_label]].filter(l => l[0]).map(([u, l]) => `<small><a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:#ff8a4c">${esc(l || u)}</a></small>`).join('')
-          + `<small>${a.starts_at ? 'Empieza ' + esc(miami(a.starts_at)) : 'Enviado ' + esc(miami(a.sent_at))}${a.remind_at ? ' · recordatorio ' + esc(miami(a.remind_at)) : ''}${a.expires_at ? ' · clase y cierre: ' + esc(miami(a.expires_at)) : ''} (hora de Miami)</small></div>`
+          + `<small>${a.starts_at ? 'Empieza ' + esc(miami(a.starts_at)) : 'Enviado ' + esc(miami(a.sent_at))}${a.remind_at ? ' · recordatorio ' + esc(miami(a.remind_at)) : ''}${a.expires_at ? ' · clase y cierre: ' + esc(miami(a.expires_at)) : ''} (hora de Miami)</small>${statsHtml(stats.get(a.id), a)}</div>`
           + `<div class="row" style="flex:none"><button type="button" data-annpreview="${esc(a.id)}" title="Vista previa">${icon('eye')}</button><button type="button" data-annresend="${esc(a.id)}">${icon('repeat')} Enviar de nuevo</button>`
           + `<button type="button" data-anntoggle="${esc(a.id)}" data-on="${a.active ? 1 : 0}">${a.active ? 'Apagar' : 'Encender'}</button>`
           + `<button type="button" data-anndelete="${esc(a.id)}">${icon('trash-2')}</button></div></div>`;
