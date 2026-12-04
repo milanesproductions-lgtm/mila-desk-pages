@@ -13,8 +13,10 @@
     instagram: 'Para publicar solo, Instagram pedirá una cuenta de <b>creador o de empresa</b> (se cambia gratis).',
     facebook: 'Publica en tus <b>páginas</b> de Facebook (no en el perfil personal).',
     tiktok: 'Cualquier cuenta. TikTok <b>no</b> funciona con ManyChat.',
-    pinterest: 'El pin lleva tu enlace del producto. Mejor con cuenta de empresa.'
+    pinterest: 'El pin lleva tu enlace del producto. Necesita una cuenta de empresa (se cambia gratis).'
   };
+  // Route B (2026-12-04): TikTok and Pinterest first; Instagram and Facebook wait for Meta's business check.
+  const CAN_CONNECT = { tiktok: true, pinterest: true };
   let conn = null, accounts = [], cur = '', post = null;
   const custom = {}, pinTitle = {}, done = {};
 
@@ -162,7 +164,8 @@
     $('conn').innerHTML = Object.entries(NETS).map(([n, net]) => {
       const mine = accounts.filter(a => a.network === n);
       return `<div class="card"><h2>${ic(n)}${esc(net.name)}</h2><div class="req">${REQ[n]}</div>
-        ${mine.map(a => `<div class="acc"><div class="who"><b>${esc(handle(a))}</b><small>Anotada</small></div><button type="button" class="btn" data-del="${esc(a.id)}">Quitar</button></div>`).join('')}
+        ${mine.map(a => `<div class="acc${a.connected_at ? ' done' : ''}"><div class="who"><b>${esc(handle(a))}</b><small>${a.connected_at ? 'Conectada: Mila.Desk puede publicar aquí' : 'Anotada'}</small></div><button type="button" class="btn" data-del="${esc(a.id)}">${a.connected_at ? 'Desconectar' : 'Quitar'}</button></div>`).join('')}
+        ${CAN_CONNECT[n] ? `<button type="button" class="btn pri" data-connect="${n}" style="margin-top:4px">Conectar ${esc(net.name)}</button>` : '<div class="tip" style="margin-top:4px">Publicar sola en ' + esc(net.name) + ': <b>próximamente</b>. Por ahora usa «Copiar y abrir».</div>'}
         <form class="add" data-net="${n}"><input type="text" maxlength="60" placeholder="${n === 'facebook' ? 'Nombre de tu página' : n === 'pinterest' ? 'Tu usuario de Pinterest' : '@tuusuario'}" aria-label="Cuenta de ${esc(net.name)}"><button type="submit" class="btn">Agregar</button></form></div>`;
     }).join('') + '<div class="msg" id="connMsg" role="status"></div>';
   }
@@ -174,12 +177,24 @@
     catch (error) { $('connMsg').textContent = error.message; }
   });
   $('conn').addEventListener('click', async e => {
+    const net = e.target.closest('[data-connect]')?.dataset.connect;
+    if (net) {
+      $('connMsg').textContent = 'Abriendo ' + NETS[net].name + '…';
+      try {
+        const c = await connection();
+        const res = await fetch(`${c.url}/functions/v1/social-connect`, { method: 'POST', headers: { apikey: c.key, Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start', network: net }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !/^https:\/\/www\.(tiktok|pinterest)\.com\//.test(data.url || '')) throw new Error(data.error || 'Conectar todavía no está disponible.');
+        location.href = data.url;
+      } catch (error) { $('connMsg').textContent = error.message; }
+      return;
+    }
     const id = e.target.closest('[data-del]')?.dataset.del; if (!id) return;
     try { await api(`social_accounts?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }); delete custom[id]; delete done[id]; await loadAccounts(); }
     catch (error) { $('connMsg').textContent = error.message; }
   });
   async function loadAccounts() {
-    try { accounts = await api('social_accounts?select=id,network,handle&order=created_at') || []; }
+    try { accounts = await api('social_accounts?select=id,network,handle,connected_at&order=created_at') || []; }
     catch (error) { accounts = []; $('pubMsg').textContent = error.message; }
     renderConn(); renderNets(); refreshFinal();
   }
@@ -205,6 +220,7 @@
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === b.dataset.view));
   });
 
+  if (location.hash === '#cuentas') document.querySelector('[data-view=cuentas]').click();
   refreshFinal();
   loadAccounts();
   loadHistory();

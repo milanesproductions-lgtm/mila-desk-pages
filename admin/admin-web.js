@@ -14,7 +14,7 @@
   // The same sign-in serves the partner panel (socia.html), where a mentor enters with her own account.
   const partner = /socia\.html$/.test(location.pathname);
   // And «Publicar en redes» (2026-12-04), where any creator enters with her Mila.Desk account.
-  const publish = /\/publicar\/?(index\.html)?$/.test(location.pathname);
+  const publish = /\/publicar\//.test(location.pathname + "/");
 
   const store = {
     get() { try { return localStorage.getItem(STORE) || ""; } catch { return ""; } },
