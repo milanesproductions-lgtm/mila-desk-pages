@@ -1322,13 +1322,16 @@
   }
   // Brands that ask for an email or a form instead of the chat (owner's request 2026-12-03).
   // Returns the cleaned values ("" when empty) and which one is not valid.
-  function collabContact(email, form){
+  function collabContact(email, form, whatsapp){
     const e=String(email??"").trim().slice(0,200);
     let f=String(form??"").trim();
     if(/^www\./i.test(f)) f="https://"+f;
     const badEmail=!!e&&!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(e);
     const badForm=!!f&&(f.length>1000||!/^https?:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(?:[:/?#]\S*)?$/i.test(f));
-    return {email:badEmail?"":e,form:badForm?"":f,badEmail,badForm};
+    // WhatsApp (2026-12-05): the number with its country code, kept as "+" and digits (wa.me/<digits>).
+    const w=String(whatsapp??"").trim(), digits=w.replace(/[\s().-]/g,"").replace(/^\+/,"");
+    const badWhatsapp=!!w&&!/^\d{7,15}$/.test(digits);
+    return {email:badEmail?"":e,form:badForm?"":f,whatsapp:w&&!badWhatsapp?"+"+digits:"",badEmail,badForm,badWhatsapp};
   }
   function normalizeFeatures(raw){
     const out={};

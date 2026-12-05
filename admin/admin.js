@@ -656,6 +656,19 @@
   // 💰 Ganancias (owner, 2026-11-24): its own screen, opened from the button at the top right.
   // A period, a month of the chart or an origin can be picked; everything below follows it.
   let billing = null, earningsPeriod = 'month', earningsSource = null;
+  // 💳 Próximos cobros (owner, 2026-12-05): read live from Paddle (admin-upcoming) the first time the tab opens.
+  let earningsTab = 'mov', upcoming;
+  async function loadUpcoming() {
+    upcoming = 'loading'; renderEarnings();
+    try {
+      const c = await connection();
+      const response = await fetch(`${c.url}/functions/v1/admin-upcoming`, { method: 'POST', headers: { apikey: c.key, Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(response.status === 404 ? 'Falta subir a Supabase la función de próximos cobros (admin-upcoming).' : data.error || `No se pudieron leer los próximos cobros (${response.status}).`);
+      upcoming = data;
+    } catch (error) { upcoming = { error: error.message }; }
+    renderEarnings();
+  }
   async function loadEarnings() {
     try {
       billing = await rpc('admin_billing_overview');
@@ -758,9 +771,48 @@
           </div>
         </div>
       </div>
-      <div class="eg-card"><h3>Movimientos${shown.length > 60 ? ' (los 60 más recientes)' : ''}</h3>
-        ${shown.length ? `<div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Tipo</th><th>Origen</th><th>Cobrado</th><th>Impuesto</th><th>Paddle</th><th>Te llega</th></tr></thead><tbody>${shown.slice(0, 60).map(p => `<tr><td>${esc(date(p.occurred_at))}</td><td>${personCell(p.user_id)}</td><td>${p.kind === 'refund' ? '<span class="tag warn">Reembolso</span>' : p.kind === 'charge' ? `<span class="tag ${['completed', 'paid'].includes(p.status) ? 'ok' : ''}">${['completed', 'paid'].includes(p.status) ? 'Cobro' : esc(p.status)}</span>` : esc(p.kind)}</td><td class="small">${esc(p.source || 'Público')}</td><td>${esc(usd(p.total_cents))}</td><td class="small">${esc(usd(p.tax_cents))}</td><td class="small">${esc(usd(p.fee_cents))}</td><td><b>${esc(usd(p.kind === 'refund' ? -Number(p.net_cents || 0) : p.net_cents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay movimientos en este período.</div>'}
+      <div class="eg-card"><div class="eg-periods" style="margin-bottom:14px"><button type="button" data-etab="mov" class="${earningsTab === 'mov' ? 'on' : ''}">Movimientos</button><button type="button" data-etab="next" class="${earningsTab === 'next' ? 'on' : ''}">Próximos cobros</button></div>
+        ${earningsTab === 'next' ? upcomingHtml(sameSource) : `${shown.length > 60 ? '<div class="hint" style="margin:0 0 10px">Los 60 más recientes.</div>' : ''}${shown.length ? `<div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Tipo</th><th>Origen</th><th>Cobrado</th><th>Impuesto</th><th>Paddle</th><th>Te llega</th></tr></thead><tbody>${shown.slice(0, 60).map(p => `<tr><td>${esc(date(p.occurred_at))}</td><td>${personCell(p.user_id)}</td><td>${p.kind === 'refund' ? '<span class="tag warn">Reembolso</span>' : p.kind === 'charge' ? `<span class="tag ${['completed', 'paid'].includes(p.status) ? 'ok' : ''}">${['completed', 'paid'].includes(p.status) ? 'Cobro' : esc(p.status)}</span>` : esc(p.kind)}</td><td class="small">${esc(p.source || 'Público')}</td><td>${esc(usd(p.total_cents))}</td><td class="small">${esc(usd(p.tax_cents))}</td><td class="small">${esc(usd(p.fee_cents))}</td><td><b>${esc(usd(p.kind === 'refund' ? -Number(p.net_cents || 0) : p.net_cents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay movimientos en este período.</div>'}`}
       </div>`;
+  }
+  function upcomingHtml(sameSource) {
+    if (upcoming === undefined) { loadUpcoming(); return '<div class="hint">Preguntándole a Paddle…</div>'; }
+    if (upcoming === 'loading') return '<div class="hint">Preguntándole a Paddle…</div>';
+    if (upcoming.error) return `<div class="empty">${esc(upcoming.error)}</div><button type="button" class="btn" data-enext-reload>Volver a intentar</button>`;
+    const day = 864e5, now = Date.now();
+    const paid = {};
+    for (const p of billing.payments || []) if (p.user_id && p.kind === 'charge' && ['completed', 'paid'].includes(p.status) && Number(p.total_cents) > 0) {
+      const x = paid[p.user_id] || (paid[p.user_id] = { n: 0, cents: 0, last: '' });
+      x.n++; x.cents += Number(p.total_cents); if (String(p.occurred_at) > x.last) x.last = String(p.occurred_at);
+    }
+    const rows = (upcoming.rows || []).filter(r => sameSource(mentors.get(r.user_id)));
+    const charging = rows.filter(r => r.next_at && !r.cancel_at && r.status !== 'paused');
+    const within = d => charging.filter(r => Date.parse(r.next_at) - now <= d * day);
+    const sum = list => list.reduce((a, r) => a + (Number(r.amount_cents) || 0), 0);
+    const w7 = within(7), w30 = within(30), firsts = charging.filter(r => r.status === 'trialing'), cancels = rows.filter(r => r.cancel_at);
+    const when = iso => { const d = Math.round((Date.parse(iso) - now) / day); return d <= 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`; };
+    const short = iso => new Date(iso).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
+    const what = r => {
+      const h = paid[r.user_id];
+      if (r.cancel_at) return `<span class="tag">Canceló</span> <span class="small">tiene acceso hasta el ${esc(short(r.cancel_at))}; no se le cobra</span>`;
+      if (r.status === 'paused') return '<span class="tag">Pausada</span>';
+      if (r.status === 'past_due') return '<span class="tag warn">Pago fallido</span> <span class="small">Paddle vuelve a intentar</span>';
+      if (r.status === 'trialing') return '<span class="tag warn">Primer cobro</span> <span class="small">termina su prueba</span>';
+      return `<span class="tag ok">Cobro n.º ${(h?.n || 0) + 1}</span>`;
+    };
+    const history = r => { const h = paid[r.user_id]; return h ? `${h.n} ${h.n === 1 ? 'vez' : 'veces'} · ${esc(usd(h.cents))}<br><span class="small">último: ${esc(short(h.last))}</span>` : '<span class="small">Nunca ha pagado</span>'; };
+    return `<div class="eg-subs" style="margin-bottom:14px">
+        <div><b>${w7.length} · ${esc(usd(sum(w7)))}</b><span>en los próximos 7 días</span></div>
+        <div><b>${w30.length} · ${esc(usd(sum(w30)))}</b><span>en los próximos 30 días</span></div>
+        <div><b>${firsts.length}</b><span>primer cobro al terminar la prueba (los más importantes de revisar)</span></div>
+        <div><b>${cancels.length}</b><span>cancelaron y no se les cobrará</span></div>
+      </div>
+      ${rows.length ? `<div class="tablewrap"><table><thead><tr><th>Cuándo</th><th>Persona</th><th>Qué es</th><th>Monto</th><th>Ha pagado</th><th>Origen</th></tr></thead><tbody>${rows.map(r => `<tr>
+        <td>${r.next_at && !r.cancel_at ? `<b>${esc(short(r.next_at))}</b><br><span class="small">${esc(when(r.next_at))}</span>` : '<span class="small">—</span>'}</td>
+        <td>${personCell(r.user_id)}</td><td>${what(r)}</td>
+        <td>${r.cancel_at || r.amount_cents == null ? '<span class="small">—</span>' : `<b>${esc(usd(r.amount_cents))}</b>${r.discount ? '<br><span class="small">con descuento</span>' : ''}${r.exact ? '' : '<br><span class="small">precio de lista</span>'}`}</td>
+        <td>${history(r)}</td><td class="small">${esc(mentors.get(r.user_id) || 'Público')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay cobros programados.</div>'}
+      <div class="hint">Lo que Paddle tiene programado ahora mismo (consultado ${esc(date(upcoming.at))}). El monto ya trae el descuento y los impuestos. No usa el filtro de mes.${upcoming.failed ? ` Paddle no respondió por ${upcoming.failed} ${upcoming.failed === 1 ? 'suscripción' : 'suscripciones'}.` : ''} <button type="button" class="btn" data-enext-reload>${icon('refresh-cw')} Actualizar</button></div>`;
   }
   function personCell(id) {
     const r = id && signups.find(x => x.user_id === id);
@@ -794,6 +846,8 @@
     const b = event.target.closest('button');
     if (!b) return;
     if (b.dataset.eperson) openPerson(b.dataset.eperson, 'pagos');
+    else if (b.dataset.etab) { earningsTab = b.dataset.etab; renderEarnings(); }
+    else if (b.dataset.enextReload !== undefined) loadUpcoming();
     else if (b.dataset.period) { earningsPeriod = b.dataset.period; renderEarnings(); }
     else if (b.dataset.emonth) { earningsPeriod = earningsPeriod === 'm:' + b.dataset.emonth ? 'all' : 'm:' + b.dataset.emonth; renderEarnings(); }
     else if (b.dataset.esource !== undefined) { earningsSource = earningsSource !== null && earningsSource.toLowerCase() === b.dataset.esource.toLowerCase() ? null : b.dataset.esource; renderEarnings(); }
