@@ -62,7 +62,20 @@
       : 'Tu acceso a Mila.Desk: sin fecha límite';
     // A mentor's free year from the alliance start (alliance document, 2026-11-22).
     const yearEnd = !influencer && MilaCore.mentorFreeYearEnd(p.started_at);
-    if (yearEnd) { $('myAccess').hidden = false; $('myAccess').textContent = `Tu año de Premium gratis por la alianza: hasta el ${day(yearEnd + 'T12:00:00')}`; }
+    const prem = data.premium, rule = prem?.rule || 'gratis';
+    if (yearEnd && rule === 'gratis') { $('myAccess').hidden = false; $('myAccess').textContent = `Tu año de Premium gratis por la alianza: hasta el ${day(yearEnd + 'T12:00:00')}`; }
+    // 🤝 Her Premium rule, set by the admin (owner, 2026-12-05).
+    $('premiumSection').hidden = !prem;
+    if (prem) {
+      const min = Number(prem.min) || 20, paying = Number(prem.paying) || 0;
+      $('myPremium').innerHTML = rule === 'paga'
+        ? `<b>Pagas tu suscripción</b><small>${prem.pays ? 'Tu suscripción de Mila.Desk está activa. ¡Gracias por apoyar la herramienta!' : 'Para seguir usando Premium, abre Mila.Desk → la tuerca → Tu acceso, elige tu plan y pon tu tarjeta.'}</small>`
+        : rule === 'desde'
+          ? (paying >= min
+            ? `<b>¡Tu Premium es gratis!</b><small>Tienes ${paying} alumnos pagando. Sigue gratis mientras tengas ${min} o más.</small>`
+            : `<b>${paying} de ${min} alumnos pagando</b><small>Al llegar a ${min} alumnos pagando, tu Premium es gratis. Mientras tanto, puedes pagar tu suscripción en Mila.Desk → la tuerca → Tu acceso.</small><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${min}" aria-valuenow="${Math.min(paying, min)}" style="height:8px;border-radius:5px;background:var(--l);margin-top:8px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round(Math.min(1, paying / min) * 100)}%;background:var(--o)"></i></div>`)
+          : `<b>Tu Premium es gratis</b><small>No pagas Premium por tu alianza con Mila.Desk.</small>`;
+    }
     // The rate she earns this month so far (mentors only; an influencer earns fixed amounts).
     const r = MilaCore.mentorRateNow({ payments: data.payments, now, name: p.name });
     $('rateNow').hidden = influencer;

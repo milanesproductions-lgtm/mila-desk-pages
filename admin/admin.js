@@ -502,6 +502,7 @@
   const PRIZE_PREFIX = 'Premio · '; // old prize codes stay out of the lists; prizes now go by the «Dar premio de 1 mes» button
   let currentMentor = ''; // the mentor open inside this same page ('' = the list)
   let checkoutCodes = []; // mentors' codes typed at Paddle checkout (admin_list_checkout_codes)
+  let partnerPremium = {}; // name → {rule, min, paying, has_access, pays} (admin_partner_premium_list)
   // Code typed at checkout (owner's decision, 2026-11-21): the discount itself is made in
   // Paddle; here it is tied to the mentor so whoever pays with it becomes her student.
   function checkoutHtml(name) {
@@ -521,6 +522,7 @@
       mentorPayments = Array.isArray(payments) ? payments : [];
       mentorPayouts = Array.isArray(payouts) ? payouts : [];
       try { const rows = await rpc('admin_list_checkout_codes'); checkoutCodes = Array.isArray(rows) ? rows : []; } catch { checkoutCodes = []; }
+      try { partnerPremium = (await rpc('admin_partner_premium_list')) || {}; } catch { partnerPremium = {}; }
       await loadMentorAccounts();
       renderMentors();
       renderCodeList(); // a mentor saved only in «mentors» leaves the list too
@@ -548,6 +550,19 @@
   };
   const mentorTag = userId => { const a = mentorAccounts.find(x => x.user_id === userId); return a ? ` <span class="tag ok">${icon('graduation-cap')} Mentor ${esc(a.name)}</span>` : ''; };
   const LINK_ERRORS = { not_found: 'No hay ninguna cuenta con ese correo o usuario.', ambiguous: 'Ese dato coincide con más de una cuenta: usa el correo.', no_name: 'Falta el nombre del mentor.' };
+  // 🤝 Her own Premium (owner, 2026-12-05): «No paga», «Paga» or «Gratis desde N alumnos pagando».
+  function premiumHtml(name) {
+    const p = partnerPremium[name];
+    if (!p || !mentorAccount(name)) return '';
+    const rule = p.rule || 'gratis', min = Number(p.min) || 20, paying = Number(p.paying) || 0;
+    const btn = (r, label) => `<button type="button" class="${rule === r ? 'primary' : ''}" data-ppremium="${esc(r)}" data-pname="${esc(name)}" aria-pressed="${rule === r}">${label}</button>`;
+    const now = rule === 'gratis' ? 'Tiene Premium gratis por ser socia.'
+      : rule === 'paga' ? (p.pays ? 'Paga su suscripción.' : 'Le toca pagar su suscripción: todavía no la ha puesto.')
+      : paying >= min ? `Tiene ${paying} alumnos pagando: su Premium es gratis.` : `Tiene ${paying} de ${min} alumnos pagando: todavía no tiene Premium gratis.`;
+    return `<h3>Su Premium</h3>
+      <div class="row">${btn('gratis', 'No paga Premium')}${btn('paga', 'Paga Premium')}${btn('desde', `Gratis desde ${min} alumnos pagando`)}<label class="hint">Cuántos <input type="number" data-ppmin min="1" max="500" value="${min}" style="width:64px"></label></div>
+      <div class="hint">${esc(now)}${p.pays && rule !== 'paga' && (rule === 'gratis' || paying >= min) ? ' Ojo: tiene su propia suscripción en Paddle; cancélala o ponle el descuento para no cobrarle.' : ''} Para cambiar el número, escríbelo en «Cuántos» y pulsa «Gratis desde…». Se revisa al cambiarlo y cada día. Lo ve en su panel.</div>`;
+  }
   function accountHtml(name) {
     const a = mentorAccount(name);
     if (!a) return `<h3>Su cuenta de Mila.Desk</h3>
@@ -555,7 +570,7 @@
       <div class="hint">Así ves y cambias su acceso desde aquí, y su cuenta sale marcada como mentor.</div>`;
     const active = !!a.plan && (!a.expires_at || Date.parse(a.expires_at) > Date.now());
     const m = mentorRows.find(x => x.name.toLowerCase() === name.toLowerCase());
-    const yearEnd = (m?.kind || 'mentora') === 'mentora' ? MilaCore.mentorFreeYearEnd(m?.started_at) : null;
+    const yearEnd = (m?.kind || 'mentora') === 'mentora' && (partnerPremium[name]?.rule || 'gratis') === 'gratis' ? MilaCore.mentorFreeYearEnd(m?.started_at) : null;
     return `<h3>Su cuenta de Mila.Desk</h3>${yearEnd ? `<div class="hint">Su año de Premium gratis por la alianza va hasta el ${esc(yearEnd.split('-').reverse().join('/'))}.${active && !a.expires_at ? ' Ahora tiene Premium sin fecha de fin: si quieres ajustarlo, usa «Cambiar fecha».' : ''}</div>` : ''}
       <div class="item"><div><b>${icon('user')} ${esc(a.username || 'Sin usuario')}</b><small>${esc(a.email || '')} · ${esc(active ? MilaCore.describeAccess({ active, plan: a.plan, expires_at: a.expires_at }) : 'Sin acceso')}</small></div>
         <div class="actions"><button type="button" data-munlink="${esc(name)}">Desvincular</button></div></div>
@@ -631,7 +646,7 @@
             <textarea data-mmade rows="4" readonly hidden style="width:100%;margin-top:8px"></textarea>
           </div>
         </div>
-        ${mentor?.kind === 'mila' ? '' : accountHtml(name)}
+        ${mentor?.kind === 'mila' ? '' : accountHtml(name) + premiumHtml(name)}
         ${checkoutHtml(name)}
         ${mentor?.kind === 'mila' ? '' : commissionHtml(name)}
         <h3>Alumnos</h3>
@@ -935,6 +950,18 @@
       } catch (error) { msg.textContent = error.message; b.disabled = false; }
       return;
     }
+    if (b.dataset.ppremium) {
+      const rule = b.dataset.ppremium, name = b.dataset.pname, min = Number(card.querySelector('[data-ppmin]')?.value) || 20;
+      if (rule === 'paga' && !confirm(`${name} pierde su Premium gratis ahora y tendrá que poner su tarjeta. ¿Seguir?`)) return;
+      b.disabled = true;
+      try {
+        const r = await rpc('admin_set_partner_premium', { p_name: name, p_rule: rule, p_min: Math.min(500, Math.max(1, Math.round(min))) });
+        if (!r?.ok) throw new Error('No se encontró a esa socia.');
+        msg.textContent = r.done === 'gift' ? `${name}: ahora tiene Premium gratis.` : r.done === 'removed' ? `${name}: se le quitó el Premium gratis.` : r.done === 'alert' ? `${name}: tiene su propia suscripción; te llega un correo para cancelarla.` : `Guardado: ${name}.`;
+        await loadMentorPanel();
+      } catch (error) { msg.textContent = error.message; b.disabled = false; }
+      return;
+    }
     if (b.dataset.msave) {
       b.disabled = true;
       try {
@@ -946,7 +973,8 @@
         // A mentor's alliance gives her 1 year of Premium from its start: extend her access to
         // that day, never shorten it (no end date, admin, or a later date stay as they are).
         const yearEnd = kind === 'mentora' ? MilaCore.mentorFreeYearEnd(startedAt) : null, a = mentorAccount(b.dataset.msave);
-        if (yearEnd && a && a.plan !== 'admin' && !(a.plan && !a.expires_at) && !(Date.parse(a.expires_at || '') >= Date.parse(endOfDay(yearEnd)))) {
+        // Only for «No paga Premium»: the other two rules decide her access themselves.
+        if (yearEnd && a && (partnerPremium[b.dataset.msave]?.rule || 'gratis') === 'gratis' && a.plan !== 'admin' && !(a.plan && !a.expires_at) && !(Date.parse(a.expires_at || '') >= Date.parse(endOfDay(yearEnd)))) {
           const r = await rpc('admin_grant_access', { p_who: a.email, p_expires_at: endOfDay(yearEnd), p_note: `Mentor ${a.name}: año gratis de la alianza` });
           if (r?.ok) msg.textContent += ` Su año de Premium gratis quedó hasta el ${yearEnd.split('-').reverse().join('/')}.`;
         }
