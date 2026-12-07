@@ -16,7 +16,7 @@
   if(typeof document!=="undefined"){
     const style=document.createElement("style");
     style.textContent=".mi{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none;display:inline-block}"+(onAmazon?"":"i[data-icon]{font-style:normal;display:inline-flex}")
-      +".mdot{display:inline-block;width:.62em;height:.62em;border-radius:50%;vertical-align:.05em;background:#8a8a8a}.mdot.red{background:#ef4444}.mdot.yellow{background:#f5b400}.mdot.green{background:#22c55e}.mdot.blue{background:#3b82f6}";
+      +".mdot{display:inline-block;width:.62em;height:.62em;border-radius:50%;vertical-align:.05em;background:#8a8a8a}.mdot.red{background:#ef4444}.mdot.yellow{background:#f5b400}.mdot.orange{background:#f97316}.mdot.green{background:#22c55e}.mdot.blue{background:#3b82f6}";
     (document.head||document.documentElement).appendChild(style);
   }
   if(typeof document!=="undefined"&&!onAmazon){

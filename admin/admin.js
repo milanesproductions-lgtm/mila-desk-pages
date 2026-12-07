@@ -716,8 +716,30 @@
     return [null, null];
   }
   const inRange = (month, [from, to]) => (!from || month >= from) && (!to || month < to);
+  // 💳 Only people with a card count, at what Paddle will really charge them (owner, 2026-12-06); a yearly
+  // plan counts a twelfth. Canceled, paused and failed payments don't count. null while Paddle is asked.
+  function realMonthly() {
+    if (upcoming === undefined) { loadUpcoming(); return null; }
+    if (!upcoming || upcoming === 'loading' || upcoming.error) return null;
+    const month = r => Math.round((Number(r.amount_cents) || 0) / (/year/i.test(r.interval) ? 12 : 1));
+    const live = (upcoming.rows || []).filter(r => r.next_at && !r.cancel_at && !r.pause_at && r.status !== 'paused');
+    const pay = live.filter(r => r.status === 'active'), tri = live.filter(r => r.status === 'trialing');
+    return { fixed: pay.reduce((a, r) => a + month(r), 0), payers: pay.length, trial: tri.reduce((a, r) => a + month(r), 0), trials: tri.length };
+  }
+  // What reaches her of each dollar charged, from her past charges (after tax and Paddle's fee).
+  const keepShare = () => {
+    const c = (billing.payments || []).filter(p => p.kind === 'charge' && ['completed', 'paid'].includes(p.status) && Number(p.total_cents) > 0);
+    const total = c.reduce((a, p) => a + Number(p.total_cents), 0);
+    return total ? c.reduce((a, p) => a + Number(p.net_cents || 0), 0) / total : null;
+  };
+  const keepText = cents => { const k = keepShare(); return k == null ? '' : ` · te llega ≈ ${usd(Math.round(cents * k))}`; };
+  // 🎯 How many card trials ended up paying (owner, 2026-12-06): admin_trial_conversion, asked once.
+  let conversion;
+  async function loadConversion() { conversion = 'loading'; try { conversion = await rpc('admin_trial_conversion'); } catch { conversion = null; } renderEarnings(); }
   function renderEarnings() {
     if (!billing || currentSection !== 'ganancias') return;
+    if (conversion === undefined) loadConversion();
+    const real = realMonthly();
     const range = earningsRange(earningsPeriod);
     const sameSource = s => earningsSource === null || (earningsSource === '' ? !mentorRows.some(m => m.name.toLowerCase() === String(s || '').toLowerCase()) : String(s || '').toLowerCase() === earningsSource.toLowerCase());
     const all = billing.payments || [];
@@ -777,12 +799,13 @@
         </div>
         <div class="eg-card"><h3>Suscripciones ahora</h3>
           <div class="eg-subs">
-            <div class="wide"><b>${esc(usd(sub.recurringCents))}</b><span>entra fijo cada mes (aprox., precio de lista)</span></div>
+            <div class="wide"><b>${esc(usd(real ? real.fixed : sub.recurringCents))}</b><span>${real ? `entra fijo cada mes: lo que Paddle les cobrará a ${real.payers} ${real.payers === 1 ? 'persona que paga' : 'personas que pagan'}${esc(keepText(real.fixed))}` : 'entra fijo cada mes (aprox., precio de lista; preguntándole a Paddle…)'}</span></div>
             <div><b>${sub.active}</b><span>pagando · ${sub.monthly} mensual, ${sub.annual} anual</span></div>
             <div><b>${sub.trial}</b><span>en prueba gratis</span></div>
             <div><b>${sub.canceledThisMonth}</b><span>cancelaron este mes</span></div>
             <div><b>${sub.pastDue}</b><span>con un pago fallido</span></div>
-            <div class="wide maybe"><b>${esc(usd(sub.potentialCents))}</b><span>entraría cada mes si todas las pruebas gratis pagan (aprox.): lo fijo + ${esc(usd(sub.trialCents))} de ${sub.trial} en prueba con tarjeta + ${esc(usd(sub.freeTrialCents))} de ${sub.freeTrial} en el mes gratis de un código sin tarjeta. Los regalos no cuentan.</span></div>
+            <div class="wide maybe"><b>${esc(usd(real ? real.fixed + real.trial : sub.potentialCents))}</b><span>si pagan las ${real ? real.trials : sub.trial} pruebas con tarjeta${esc(keepText(real ? real.fixed + real.trial : sub.potentialCents))}</span></div>
+            ${conversion && conversion.ended ? `<div class="wide"><b>${Math.round(conversion.paid / conversion.ended * 100)} %</b><span>de las pruebas con tarjeta terminan pagando: ${conversion.paid} de ${conversion.ended} que ya terminaron${conversion.in_trial && conversion.paid ? ` · de las ${conversion.in_trial} en prueba ahora, pagarían unas ${Math.round(conversion.in_trial * conversion.paid / conversion.ended)}` : ''}</span></div>` : ''}
           </div>
         </div>
       </div>
@@ -817,8 +840,8 @@
     };
     const history = r => { const h = paid[r.user_id]; return h ? `${h.n} ${h.n === 1 ? 'vez' : 'veces'} · ${esc(usd(h.cents))}<br><span class="small">último: ${esc(short(h.last))}</span>` : '<span class="small">Nunca ha pagado</span>'; };
     return `<div class="eg-subs" style="margin-bottom:14px">
-        <div><b>${w7.length} · ${esc(usd(sum(w7)))}</b><span>en los próximos 7 días</span></div>
-        <div><b>${w30.length} · ${esc(usd(sum(w30)))}</b><span>en los próximos 30 días</span></div>
+        <div><b>${w7.length} · ${esc(usd(sum(w7)))}</b><span>en los próximos 7 días${esc(keepText(sum(w7)))}</span></div>
+        <div><b>${w30.length} · ${esc(usd(sum(w30)))}</b><span>en los próximos 30 días${esc(keepText(sum(w30)))}</span></div>
         <div><b>${firsts.length}</b><span>primer cobro al terminar la prueba (los más importantes de revisar)</span></div>
         <div><b>${cancels.length}</b><span>cancelaron y no se les cobrará</span></div>
       </div>
@@ -1320,6 +1343,18 @@
       + (links.length ? `<span class="pl">${links.map(([u, l], i) => `<i${i ? '' : ' class="on"'}>${esc(l || 'Abrir enlace')}</i>`).join('')}</span>` : '')
       + `</button>`;
   }
+  // 💬 WhatsApp community button in everyone's Configuración (app_links, owner 2026-12-06). Empty hides it.
+  async function loadWaLink() {
+    try { $('waLink').value = (await request('app_links?select=url&key=eq.whatsapp_community'))[0]?.url || ''; } catch {}
+  }
+  $('waSave')?.addEventListener('click', async () => {
+    const url = $('waLink').value.trim();
+    if (url && !/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]{10,40}$/.test(url)) { $('waMsg').textContent = 'Pega un enlace de invitación de WhatsApp (https://chat.whatsapp.com/…).'; return; }
+    try {
+      await request('app_links?on_conflict=key', { method: 'POST', body: { key: 'whatsapp_community', url: url || null, updated_at: new Date().toISOString() }, prefer: 'resolution=merge-duplicates,return=minimal' });
+      $('waMsg').textContent = url ? 'Guardado: todos lo ven en unos minutos.' : 'Guardado: el botón queda escondido.';
+    } catch (error) { $('waMsg').textContent = error.message; }
+  });
   async function loadAnnouncements() {
     try {
       const rows = await request('announcements?select=*&order=sent_at.desc&limit=30');
@@ -1486,7 +1521,7 @@
       $('who').textContent = 'Solo tú ves esta página. Cada acción se comprueba también en la base de datos.';
       $('app').hidden = false; $('sectionsNav').hidden = false; document.body.classList.add('side-on');
       showSection(location.hash.slice(1));
-      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadTrusted(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors(), loadMail(), loadAnnouncements()]);
+      await Promise.all([loadOnline(), loadSignups(), loadAccess(), loadSamples(), loadTrusted(), loadKits(), loadFeedback(), loadEarnings(), loadAsk(), loadErrors(), loadMail(), loadAnnouncements(), loadWaLink()]);
       setInterval(() => { if (!document.hidden) loadOnline(); }, 60000);
     } catch (error) {
       $('who').textContent = '';

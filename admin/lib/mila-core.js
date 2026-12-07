@@ -704,17 +704,20 @@
     const out={...(isPlainObject(log)?log:{})};
     for(const v of videos||[]){
       const title=String(v?.title||"").trim().slice(0,300), aci=String(v?.aci||""), cover=coverId(v?.thumb);
+      // Her tagged products (owner, 2026-12-06): adding a color also goes through Amazon's review.
+      const asins=Array.isArray(v?.asins)?[...new Set(v.asins.map(String))].sort().join(","):null;
       if(!aci||!title) continue;
       const old=out[aci];
-      if(!old){ out[aci]=cover?{title,cover,changedAt:null}:{title,changedAt:null}; continue; }
+      if(!old){ out[aci]={title,...(cover?{cover}:{}),...(asins!=null?{asins}:{}),changedAt:null}; continue; }
       const changes=Array.isArray(old.changes)?[...old.changes]:old.changedAt?[{at:old.changedAt,kind:"title",fromTitle:old.before||""}]:[];
-      const titleChanged=old.title!==title, coverChanged=!!(old.cover&&cover&&old.cover!==cover);
-      if(!titleChanged&&!coverChanged){ if(cover&&!old.cover) out[aci]={...old,cover}; continue; }
+      const titleChanged=old.title!==title, coverChanged=!!(old.cover&&cover&&old.cover!==cover), asinsChanged=old.asins!=null&&asins!=null&&old.asins!==asins;
+      if(!titleChanged&&!coverChanged&&!asinsChanged){ if((cover&&!old.cover)||(asins!=null&&old.asins==null)) out[aci]={...old,...(cover&&!old.cover?{cover}:{}),...(asins!=null&&old.asins==null?{asins}:{})}; continue; }
       const looks=videoLooks(presence,aci), last=changes.at(-1);
       if(last&&!last.result) changes[changes.length-1]={...last,result:statsSnap(presenceStats(looks.filter(s=>Number(s.at)>=Number(last.at)),now))};
-      changes.push({at:now,kind:titleChanged&&coverChanged?"both":titleChanged?"title":"cover",fromTitle:titleChanged?old.title.slice(0,120):"",
+      const kind=asinsChanged?(titleChanged||coverChanged?"several":"asins"):titleChanged&&coverChanged?"both":titleChanged?"title":"cover";
+      changes.push({at:now,kind,fromTitle:titleChanged?old.title.slice(0,120):"",
         snap:statsSnap(presenceStats(looks.filter(s=>Number(s.at)<now),now))});
-      out[aci]={title,cover:cover||old.cover,changedAt:now,before:titleChanged?old.title.slice(0,120):old.before,changes:changes.slice(-CHANGE_HISTORY)};
+      out[aci]={title,cover:cover||old.cover,...(asins!=null?{asins}:{}),changedAt:now,before:titleChanged?old.title.slice(0,120):old.before,changes:changes.slice(-CHANGE_HISTORY)};
     }
     return out;
   }
@@ -740,7 +743,10 @@
     return {before:presenceStats(l.filter(s=>Number(s.at)<at),now),after:presenceStats(l.filter(s=>Number(s.at)>=at),now)};
   }
   const shortDay=at=>new Date(at).toLocaleDateString(root.MilaI18n?.locale?.()||"es-DO",{day:"numeric",month:"long"});
-  const changeWhat=kind=>({title:tr("el título"),cover:tr("la portada"),both:tr("el título y la portada")}[kind]||tr("el título"));
+  const changeWhat=kind=>({title:tr("el título"),cover:tr("la portada"),both:tr("el título y la portada"),asins:tr("los productos (ASIN)"),several:tr("el video")}[kind]||tr("el título"));
+  // Enough looks since Amazon showed the change to give the final result (owner, 2026-12-06): 5 looks
+  // over at least 2 days, or 7 days at most.
+  const CHANGE_MIN_LOOKS=5, CHANGE_MIN_DAYS=2;
   const outOf=st=>!st||st.level==="few"||st.outOf10==null?null:Number(st.outOf10);
   // 🩺 Did her last change work? (owner's request 2026-11-30): for 7 days the change is «en prueba»
   // (Amazon reviews it and needs a few days to show it again); then before vs after, and what to try next.
@@ -750,8 +756,17 @@
     const at=Number(ch.at), until=at+CHANGE_TEST_DAYS*864e5, what=changeWhat(ch.kind), l=Array.isArray(looks)?looks:[];
     const before=ch.snap||statsSnap(presenceStats(l.filter(s=>Number(s.at)<at),now)), after=statsSnap(presenceStats(l.filter(s=>Number(s.at)>=at),now));
     const base={kind:ch.kind,at,until,fromTitle:ch.fromTitle||"",before,after};
-    if(now<until) return {...base,phase:"testing",verdict:"testing",text:tr("Cambiaste {what} el {date}. Amazon puede tardar unos días en revisarlo y volver a mostrarlo: el resultado estará listo el {until}. Mientras tanto, no lo cambies otra vez.",{what,date:shortDay(at),until:shortDay(until)})};
     const b=outOf(before), a=outOf(after);
+    // The change counts from when Mila.Desk saw it in her list: that is when Amazon approved it.
+    // The result is shown live and is final once there are enough looks (owner, 2026-12-06).
+    const enough=after.looks>=CHANGE_MIN_LOOKS&&now-at>=CHANGE_MIN_DAYS*864e5;
+    if(now<until&&!enough){
+      const hits=l.filter(s=>Number(s.at)>=at&&((Number(s.gh)||0)+(Number(s.ch)||0))>0).length;
+      const live=!after.looks?tr("Todavía no hay revisiones desde entonces: pulsa «Revisar mis videos» más tarde.")
+        :hits?tr("Ya se está mostrando: salió en {h} de {n} revisiones desde el cambio.",{h:hits,n:after.looks})+(b!=null?" "+tr("Antes salía {b} de cada 10 visitas.",{b}):"")
+        :tr("Todavía no ha salido en {n} revisiones desde el cambio.",{n:after.looks});
+      return {...base,phase:"testing",verdict:"testing",text:tr("Amazon aprobó tu cambio de {what} el {date}.",{what,date:shortDay(at)})+" "+live+" "+tr("El resultado final estará listo cuando haya más revisiones (a más tardar el {until}). Mientras tanto, no lo cambies otra vez.",{until:shortDay(until)})};
+    }
     const next={title:tr("Para probar otra vez, cambia ahora la portada y deja el título."),cover:tr("Para probar otra vez, cambia ahora el título y deja la portada."),
       both:tr("Para probar otra vez, usa una portada donde el producto se vea claro y un título que diga qué es y para quién.")}[ch.kind]||"";
     let verdict, text;
@@ -1293,7 +1308,7 @@
   // On/off switches for what Mila.Desk draws on Amazon (Configuración → Funciones en
   // Amazon, owner's request 2026-11-10). Saved in this browser as milaFeatures; a
   // missing or unknown value means on. Turning one off removes the panel, never data.
-  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis","toolbar","chatLinks"];
+  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis","toolbar","chatLinks","chatTranslate"];
   // Links and ASINs in Creator Connections chat messages become clickable (owner's request
   // 2026-12-03): pieces of one text, {text} or {text, href}. Only http(s) links (www. gets
   // https://); an ASIN alone (B0 + 8 letters or digits) opens its Amazon product page. Final
@@ -1333,9 +1348,41 @@
     const badWhatsapp=!!w&&!/^\d{7,15}$/.test(digits);
     return {email:badEmail?"":e,form:badForm?"":f,whatsapp:w&&!badWhatsapp?"+"+digits:"",badEmail,badForm,badWhatsapp};
   }
-  function normalizeFeatures(raw){
+  // «Traducir» in the chat only translates into Spanish, so with Mila.Desk in English it starts off
+  // (owner, 2026-12-05); a choice she made in Configuración always wins. lang: "es" or "en".
+  function normalizeFeatures(raw,lang){
     const out={};
     for(const key of FEATURE_SWITCHES) out[key]=!(raw&&typeof raw==="object"&&raw[key]===false);
+    if(!(raw&&typeof raw==="object"&&typeof raw.chatTranslate==="boolean")) out.chatTranslate=lang!=="en";
+    return out;
+  }
+  // 🌐 Traducir (owner, 2026-12-05): each brand message's translation is kept in this browser, per
+  // account, so opening it again costs nothing. Key: a short hash of the message text; the newest
+  // TRANSLATION_CACHE_MAX are kept.
+  const TRANSLATION_CACHE_MAX=500, TRANSLATE_MAX_CHARS=4000;
+  // A chat message's words without Amazon's sender name, time and «Informar» around them (owner 2026-12-06:
+  // the translation came out with «Cacoy 10:47 PM … informar»). Removes the lines up to the time, if a time is
+  // in the first 3 lines and some text is left after it.
+  function chatMessageBody(text){
+    let lines=String(text||'').split('\n').map(l=>l.trim()).filter(l=>l&&!/^(informar|report|traducir|translate)$/i.test(l));
+    const t=lines.slice(0,3).findIndex(l=>l.length<80&&/\b\d{1,2}:\d{2}\s?(?:[AP]\.?\s?M\.?)?$/i.test(l));
+    if(t>=0&&t+1<lines.length) lines=lines.slice(t+1);
+    return lines.join('\n').replace(/\s+(informar|report)$/i,'').trim();
+  }
+  function translationKey(text){
+    const s=String(text??"").replace(/\s+/g," ").trim();
+    let h=0x811c9dc5;
+    for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,0x01000193)>>>0; }
+    return s.length+"-"+h.toString(36);
+  }
+  function translationCacheKeep(cache,key,text,now=Date.now()){
+    const out={};
+    const rows=Object.entries(cache&&typeof cache==="object"?cache:{})
+      .filter(([k,v])=>k!==key&&v&&typeof v.t==="string")
+      .sort((a,b)=>(Number(b[1].at)||0)-(Number(a[1].at)||0))
+      .slice(0,TRANSLATION_CACHE_MAX-(key?1:0));
+    for(const [k,v] of rows) out[k]={t:v.t,at:Number(v.at)||0};
+    if(key&&text) out[key]={t:String(text).slice(0,TRANSLATE_MAX_CHARS*2),at:now};
     return out;
   }
   // Cover of one of the creator's videos (Amazon's mediaCentralUrl), only from Amazon's
@@ -1455,22 +1502,47 @@
 
     const asins=video.asins||[];
     if(!asins.length){ red=true; add("Ubicación","grave",tr("No tiene productos etiquetados: no puede salir en ninguna página de producto.")); }
-    let placed=0, checked=0; const missing=[];
+    let placed=0, checked=0, gone=0; const missing=[];
+    // A video that shows well on one of its products already works: a color Amazon shows less is
+    // a note, not a reason to change the title or cover (owner, 2026-12-06: speaker, renewed extender).
+    const worksElsewhere=asins.length>1&&asins.some(a=>{const l=placements[a]?.presence?.level; return placements[a]?.listed!==false&&(l==="strong"||l==="intermittent");});
+    const OTHERS=tr("En los otros productos del video sí sale bien: no hace falta cambiar nada.");
     for(const asin of asins){
+      // Each line about one product carries its ASIN, so the Hospital can link it (owner, 2026-12-06).
+      const mark=items.length;
+      try{
       const p=placements[asin];
       if(p===undefined){ waiting=true; continue; }
       if(!p) continue;
       const who=asins.length>1?asin+": ":"";
-      if(p.listed===false){ add("Ubicación","leve",tr("{who}Amazon no encontró la página de este producto.",{who})); continue; }
+      // The product page is gone (the ASIN no longer exists): red at once (owner, 2026-12-06).
+      if(p.listed===false){ gone++; add("Ubicación","grave",tr("{who}Amazon no encontró la página de este producto: puede que el ASIN ya no exista. Cambia el producto del video o elimínalo.",{who})); continue; }
       if(p.topIndex||p.carouselIndex){
         placed++; checked++;
         const st=p.presence;
-        if(st&&(st.level==="weak"||st.level==="intermittent")) add("Ubicación","leve",who+presenceText(st)+" "+(testing?FIX:tr("Un título o una portada mejores pueden ayudar a que salga más seguido.")),testing?undefined:"edit");
+        // Only «sale poco» asks for a change; «sale a ratos» is just shown (owner, 2026-12-06: no changes over one look).
+        if(st&&st.level==="weak"&&worksElsewhere) add("Ubicación","nota",who+presenceText(st)+" "+OTHERS);
+        else if(st&&st.level==="weak") add("Ubicación","leve",who+presenceText(st)+" "+(testing?FIX:tr("Un título o una portada mejores pueden ayudar a que salga más seguido.")),testing?undefined:"edit");
+        else if(st&&st.level==="intermittent") add("Ubicación","nota",who+presenceText(st));
         const extra=(st&&(st.level==="strong"||st.level==="few")?" "+presenceText(st):"");
         add("Ubicación","bien",(p.topIndex&&p.carouselIndex?tr("{who}Se muestra en la galería de arriba y en el carrusel.",{who})
           :p.topIndex?tr("{who}Se muestra en la galería de arriba.",{who}):tr("{who}Se muestra en el carrusel de videos.",{who}))+extra);
-      } else if(p.position==="NEITHER"){ checked++; missing.push({asin,total:Number(p.carouselTotal)||0}); }
+      } else if(p.position==="NEITHER"){
+        // Owner's rule (2026-12-06): a video that never showed is red at once; one that has shown in
+        // the last 30 days, even rarely, is not red over one look (colors jumped between checks).
+        const st=p.presence; checked++;
+        if(!(st&&Number(st.rate)>0)) missing.push({asin,total:Number(p.carouselTotal)||0});
+        else if(st.level==="strong"||st.level==="intermittent"){ placed++; add("Ubicación","nota",tr("{who}No salió en esta revisión, pero suele salir. {stats} No cambies nada por una sola revisión.",{who,stats:presenceText(st)})); }
+        else if(worksElsewhere){ placed++; add("Ubicación","nota",tr("{who}No salió en esta revisión, pero ya ha salido antes. {stats}",{who,stats:presenceText(st)})+" "+OTHERS); }
+        else {
+          placed++;
+          const weak=st.level==="weak";
+          add("Ubicación","leve",tr("{who}No salió en esta revisión, pero ya ha salido antes. {stats}",{who,stats:presenceText(st)})+" "+(testing?FIX:weak?tr("Un título o una portada mejores pueden ayudar a que salga más seguido."):tr("Vuelve a revisar otro día antes de cambiar algo.")),weak&&!testing?"edit":undefined);
+        }
+      }
+      } finally { for(let i=mark;i<items.length;i++) items[i].asin=asin; }
     }
+    if(gone&&!placed) red=true;
     if(missing.length){
       const where=asins.length>1?tr("en {m} de {n} productos",{m:missing.length,n:asins.length}):tr("en la página del producto");
       if(age!=null&&age<7) add("Ubicación","leve",tr("Todavía no sale {where}: tiene {d} días y Amazon suele tardar unos días.",{where,d:age}));
@@ -1480,6 +1552,7 @@
         if(missing.every(m=>m.total>=10)) text+=" "+tr("Ese producto ya tiene 10 o más videos.");
         add("Ubicación",placed?"leve":"grave",text+" "+FIX);
       }
+      if(missing.length===1) items[items.length-1].asin=missing[0].asin;
     }
     // Amazon's numbers, as facts.
     const views=video.views==null?null:Number(video.views);
@@ -1487,9 +1560,11 @@
     if(views!=null&&Number.isFinite(views)) add("Vistas","nota",pct!=null?tr("{views} vistas · en promedio ven el {pct} %.",{views,pct:Math.round(pct)}):tr("{views} vistas.",{views}));
 
     const count=l=>items.filter(i=>i.level===l).length;
-    const color=red?"red":count("grave")||count("leve")?"yellow":"green";
+    // Four states (owner, 2026-12-06): red = urgent, orange = something to change (title, cover:
+    // the advice with fix:"edit"), yellow = under watch (nothing to change yet), green = fine.
+    const color=red?"red":items.some(i=>i.fix==="edit")?"orange":count("grave")||count("leve")?"yellow":"green";
     const share=checked?placed/checked:1;
-    const score=color==="red"?Math.round(39*share):color==="yellow"?Math.round(40+44*share):100;
+    const score=color==="red"?Math.round(29*share):color==="orange"?Math.round(30+24*share):color==="yellow"?Math.round(55+29*share):100;
     const ORDER={grave:0,leve:1,nota:2,bien:3};
     items.sort((a,b)=>ORDER[a.level]-ORDER[b.level]);
     return {color,score,items,waiting};
@@ -2315,7 +2390,8 @@
     subs.trialCents=(subs.trial-subs.trialAnnual)*2000+Math.round(subs.trialAnnual*18000/12);
     subs.freeTrial=(grants||[]).filter(g=>g?.plan==="beta"&&Date.parse(g.expires_at||"")>now).length;
     subs.freeTrialCents=subs.freeTrial*2000;
-    subs.potentialCents=subs.recurringCents+subs.trialCents+subs.freeTrialCents;
+    // Only people with a card count (owner, 2026-12-06): a code's free month adds nothing until they add one.
+    subs.potentialCents=subs.recurringCents+subs.trialCents;
     const total=out(totals), c=commissions||{earnedCents:0,paidCents:0,owedCents:0};
     return {
       totals:{...total,commissionCents:c.earnedCents,commissionPaidCents:c.paidCents,commissionOwedCents:c.owedCents,realCents:total.keepCents-c.earnedCents},
@@ -3006,7 +3082,32 @@
     const block=(s.match(/id="availability"[\s\S]{0,1500}?<\/div>/)||[""])[0]+(s.match(/id="outOfStock"[\s\S]{0,1500}?<\/div>/)||[""])[0];
     const unavailable=/Currently unavailable|We don't know when or if this item will be back|No disponible por el momento|No sabemos cuándo/i.test(block);
     const title=((s.match(/id="productTitle"[^>]*>\s*([^<]+)/)||[])[1]||"").trim().slice(0,300);
-    return {unavailable,title};
+    // Main picture id: the edit page shows no ASIN, only this picture (owner, 2026-12-06).
+    const image=((s.match(/id="landingImage"[^>]*>/)||[""])[0].match(/\/images\/I\/([A-Za-z0-9+_-]{6,40})\./)||[])[1]||"";
+    return {unavailable,title,image};
+  }
+  // 🗑️ «Quitar ese producto del video»: which tagged rows of Creator Hub's edit page are the products to
+  // remove. rows: [{image, text}]; wanted: every product of the video [{i: picture id, t: title, gone}].
+  // The page shows no ASIN and Amazon's names may come in another language, so each row is paired with
+  // the product it looks most like (same picture first, then shared words, best pairs first); a row left
+  // with a single product left is paired by elimination. Rows paired with a gone product are returned.
+  function rowsToRemove(rows=[],wanted=[]){
+    rows=rows||[]; wanted=(wanted||[]).slice(0,20);
+    const words=rows.map(r=>productWords(r.text));
+    const pairs=[];
+    rows.forEach((r,ri)=>wanted.forEach((w,wi)=>{
+      if(w.i&&r.image===w.i){ pairs.push([1e3,ri,wi]); return; }
+      const want=productWords(w.t); let n=0; for(const x of want) if(words[ri].has(x)) n++;
+      if(n) pairs.push([n/Math.max(1,want.size)+n/1e3,ri,wi]);
+    }));
+    pairs.sort((a,b)=>b[0]-a[0]);
+    const rowOf=new Map(), usedRow=new Set();
+    for(const [,ri,wi] of pairs) if(!usedRow.has(ri)&&!rowOf.has(wi)){ usedRow.add(ri); rowOf.set(wi,ri); }
+    const freeRows=rows.map((_,ri)=>ri).filter(ri=>!usedRow.has(ri)), freeWanted=wanted.map((_,wi)=>wi).filter(wi=>!rowOf.has(wi));
+    if(freeRows.length===1&&freeWanted.length===1) rowOf.set(freeWanted[0],freeRows[0]);
+    // A gone product is only marked when the page lists exactly the video's products (no guessing).
+    if(rows.length!==wanted.length) return wanted.some(w=>w.gone&&w.i)?rows.map((r,ri)=>ri).filter(ri=>wanted.some(w=>w.gone&&w.i&&rows[ri].image===w.i)):[];
+    return [...new Set(wanted.map((w,wi)=>w.gone?rowOf.get(wi):undefined).filter(x=>x!==undefined))];
   }
   // ✍️ Títulos con IA (owner's request 2026-11-27): the «About this item» points of a product
   // page (public), so the AI writes titles with the product's real details. At most 5 × 200.
@@ -3025,6 +3126,51 @@
       if(/^[A-Z0-9]{10}"/.test(part.slice(0,11))&&part.includes("/images/I/"+imageId+".")) return asin;
     }
     return "";
+  }
+  // 🩺 «Buscar el producto nuevo» (owner's request 2026-12-06): a brand sometimes lists the same product
+  // again under a new ASIN (her lock). The brand from the product page byline, the results of an
+  // Amazon search, and the ones most like the old product (same brand, same words).
+  function productBrandFromHtml(html){
+    const raw=(String(html||"").match(/id="bylineInfo"[^>]*>([^<]{1,200})</)||[])[1]||"";
+    return raw.replace(/&amp;/g,"&").replace(/^\s*(Visit the|Visita la tienda de|Brand:|Marca:)\s*/i,"").replace(/\s*(Store|Tienda)\s*$/i,"").trim().slice(0,80);
+  }
+  function searchResultsFromHtml(html){
+    const s=String(html||""), out=[], seen=new Set();
+    const text=v=>v.replace(/<[^>]*>/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&[a-z#0-9]+;/gi," ").replace(/\s+/g," ").trim();
+    for(const part of s.split('data-asin="').slice(1)){
+      const asin=part.slice(0,10);
+      if(!/^[A-Z0-9]{10}"/.test(part.slice(0,11))||seen.has(asin)) continue;
+      const head=part.slice(0,600);
+      if(!/data-component-type="s-search-result"/.test(head)) continue;
+      const body=part.slice(0,30000).split('data-asin="')[0];
+      const h2=(body.match(/<h2[^>]*>([\s\S]*?)<\/h2>/)||[])[1]||"";
+      const title=(text(h2)||text((body.match(/<h2[^>]*aria-label="([^"]+)"/)||[])[1]||"")).slice(0,300);
+      const image=(body.match(/<img[^>]*class="s-image"[^>]*src="([^"]+)"/)||body.match(/<img[^>]*src="([^"]+)"[^>]*class="s-image"/)||[])[1]||"";
+      if(!title) continue;
+      seen.add(asin); out.push({asin,title,image});
+      if(out.length>=20) break;
+    }
+    return out;
+  }
+  const productWords=t=>new Set(String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").split(/[^a-z0-9]+/).filter(w=>w.length>=3));
+  function likelyReplacements({name="",brand="",oldAsins=[],results=[]}={}){
+    // Same brand always (owner, 2026-12-06: no Apple for a Samsung); unknown brand → the name's first word, which on Amazon is the brand.
+    const want=productWords(name), b=(String(brand||"").trim()||String(name).trim().split(/\s+/)[0]||"").toLowerCase(), old=new Set(oldAsins);
+    if(!want.size) return [];
+    return (results||[]).filter(r=>r&&!old.has(r.asin)).map(r=>{
+      const got=productWords(r.title); let same=0; for(const w of want) if(got.has(w)) same++;
+      const score=same/want.size, sameBrand=!!b&&String(r.title).toLowerCase().includes(b);
+      return {...r,score:Math.round(score*100),sameBrand};
+    }).filter(r=>r.sameBrand&&r.score>=70).sort((x,y)=>(y.sameBrand-x.sameBrand)||(y.score-x.score)).slice(0,3);
+  }
+  // 💊 Recuperación (owner's request 2026-12-06): where a video stands after her title or cover change.
+  // testing: its 7 days (or still too few looks) · healed: shows better now · failed: did not help.
+  // A month after the verdict it goes back to the plain list.
+  function hospitalRecovery(change,color,now=Date.now()){
+    if(!change||typeof change!=="object") return null;
+    if(change.phase==="testing"||change.verdict==="unknown") return "testing";
+    if(Number(change.until)&&now-Number(change.until)>30*864e5) return null;
+    return change.verdict==="better"&&color!=="red"&&color!=="orange"?"healed":"failed";
   }
   // 🩺 Revisor de variantes (owner's request 2026-11-22). Since 14 Apr 2026 Amazon pays the
   // onsite commission only for the same ASIN variant (or one in the same category) as the
@@ -3093,12 +3239,12 @@
   function hospitalStoreItems({video={},products={},openByAsin={},othersByAsin={},siblingsByAsin={},namesByAsin={},colorsByAsin={},joined=[],joinedIds=new Set(),now=Date.now()}={}){
     const items=[], asins=video.asins||[], tagged=new Set(asins);
     const who=a=>asins.length>1?a+": ":"";
-    const add=(area,level,text)=>items.push({area,level,text});
+    const add=(area,level,text,asin)=>items.push(asin?{area,level,text,asin}:{area,level,text});
     const pct=n=>Number(n||0).toFixed(1);
     for(const a of asins){
       const p=products[a];
-      if(p?.gone) add("Producto","grave",tr("{who}La página del producto ya no existe: este video ya no puede salir ahí.",{who:who(a)}));
-      else if(p?.unavailable) add("Producto","leve",tr("{who}Amazon dice que no está disponible por el momento.",{who:who(a)}));
+      if(p?.gone) add("Producto","grave",tr("{who}La página del producto ya no existe: este video ya no puede salir ahí.",{who:who(a)}),a);
+      else if(p?.unavailable) add("Producto","leve",tr("{who}Amazon dice que no está disponible por el momento.",{who:who(a)}),a);
       for(const c of (openByAsin[a]||[]).filter(c=>!joinedIds.has(String(c.campaignId))&&(!c.end||c.end>now)))
         add("Campañas","nota",tr("{who}Campaña abierta sin aceptar: {brand} +{pct} %.",{who:who(a),brand:c.brand||tr("Marca"),pct:pct(c.ratePercent)}));
       const family=new Set(siblingsByAsin[a]||[]);
@@ -3254,12 +3400,13 @@
   }
   // The version live in the Chrome Web Store (owner, 2026-12-05): Administración → En línea marks older
   // ones yellow. Update it the day Google approves a release (newer test builds count as up to date).
-  const STORE_VERSION="25.60.0";
+  const STORE_VERSION="25.61.0";
 
   // What's new (25.40.0, owner's request 2026-11-10). One entry per version with
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
+    {version:"25.61.0",items:["🌐 Traducir en el chat de Creator Connections: debajo de cada mensaje, de la marca o tuyo, sale «Traducir» y la traducción al español sale en un cuadro debajo. Usa el traductor que trae Chrome, gratis y sin límite; con suscripción pagada, si Chrome no puede, traduce la IA (hasta 50 al día). Se apaga en Configuración → Funciones en Amazon.", "✍️ Tu respuesta en inglés: cuando escribes en el cuadro del chat salen «Traducir con Google», que cambia tu texto al inglés (con «Deshacer»), y, con suscripción pagada, «Traducir con IA», que corrige y mejora tu mensaje y te muestra el inglés con su español para que elijas «Usar esta respuesta». Nunca se envía solo.", "🩺 Hospital con «Consulta» y «Recuperación»: cuatro estados (Urgente, Hay que cambiarlo, En observación, Sano), «Qué hacer hoy» con los 5 videos que más lo necesitan, y la medición de cada arreglo desde que Amazon lo aprueba.", "🗑️ Hospital: en un video con varios productos, cada ASIN sale en verde o en rojo, y «Quitar ese producto del video» abre la edición en Amazon con el producto no disponible marcado en rojo. También «Buscar el producto nuevo» y buscar el mismo producto en otras páginas.", "🔎 Filtrar campañas: «Todas las campañas abiertas» es el botón principal, «Free Samples de la comunidad» pasa a ser un filtro y cada campaña tiene «Escribir a la marca».", "⏳ «Progreso del análisis» sale arriba de todo mientras corre, y un análisis que deja de avanzar ya no se queda «en curso» para siempre.", "💬 Configuración → Comunidad: «Dejar una reseña» y «Unirme a la comunidad de WhatsApp»."]},
     {version:"25.60.0",items:["📣 Encuestas en los avisos: algunos avisos traen una pregunta con botones para responder (por ejemplo «Voy a asistir» o «No puedo ir»). Tu respuesta le llega a Mila.Desk y el aviso se cierra.","🪪 Visitas de tu media kit: en el Área de trabajo, al abrir «Mi media kit», la tarjeta «Con Mila.Desk» muestra cuántas veces abrieron tu media kit publicado y cuántas en los últimos 7 días. Solo se cuenta el número, nada de quién lo visitó.","🏆 «Con Mila.Desk»: en el Área de trabajo, encima del Tiempo ahorrado, ves lo que llevas logrado con cada herramienta: campañas aceptadas y videos enviados, marcas a las que les escribiste y cuántas te respondieron, mensajes predeterminados usados, videos arreglados en el Hospital, videos descargados y pines creados.","▶️ «Analizar» ya no se detiene si no tienes Creator Connections abierto: Mila.Desk lo abre solo y empieza.","🆓 «Analizar conversaciones», Resultados y Colaboraciones son gratis: se arregló que a quien no tenía Premium le pedía activarlo al analizar.","⏳ Si pulsas «Analizar» mientras ya hay un análisis en marcha, sigue el que estaba y ves su progreso (antes lo daba por fallido).","💬 WhatsApp de la marca: en Colaboraciones, junto al correo y el formulario, guardas el WhatsApp de la marca y lo abres con un clic. Se guarda en tu cuenta.","🩺 Hospital: a los videos que ya no tienen dónde mostrarse les salen «Eliminar en Amazon» (abre tu lista de videos con ese video marcado en rojo y el botón «Eliminar» a la vista) y «Ocultar del Hospital»."]},
     {version:"25.59.0",items:["🧭 Barra de Mila.Desk en Amazon: tus herramientas y accesos directos arriba de Amazon y Creator Connections. Cada herramienta se abre en un cuadro encima de la página y sigue donde la dejaste al cerrarla. Se oculta con «Ocultar» o se apaga en Configuración → Funciones en Amazon.","⭐ Marcas VIP: en el chat de Creator Connections pulsa «★ VIP» para marcar a las marcas de confianza. Salen con estrella y borde dorado en la lista de Mensajes, primero en Colaboraciones y con estrella en Resultados y en «Escribir a marcas».","🔗 Enlaces en el chat: en Creator Connections, los enlaces y los ASIN que te mandan las marcas se abren con un clic en una pestaña nueva (en naranja). Se apaga en Configuración → Funciones en Amazon.","🌗 La barra de Mila.Desk sigue tu apariencia (oscuro, claro o automático) y tu color.","✉️ Correo o formulario: en Colaboraciones, a las marcas que piden escribirles por correo o llenar un formulario les guardas el correo (se copia con un clic) y el enlace del formulario. Filtro «Correo o formulario». Se guarda en tu cuenta.","✨ «ÁREA DE TRABAJO PREMIUM» en la ventanita abre el Área de trabajo con todas las herramientas (antes «Kit de trabajo»).","⏱ Tiempo ahorrado de hoy: la tarjeta del Área de trabajo muestra lo que ahorraste hoy (empieza de nuevo a las 12 de la medianoche) y el total. El detalle trae día por día y cada herramienta.","🤝 En Resultados, junto a «＋ COLAB.», el botón «ESTADO» agrega la marca a Colaboraciones ya con su etapa, de una vez; en las que ya están, muestra su etapa y la cambia ahí mismo.","🔴 Leer después: en el chat de Creator Connections pulsa «● Leer después» (encima del cuadro de mensaje) y la marca queda con un puntito rojo de Mila.Desk en la lista hasta que le respondas o pulses «✓ Ya lo leí». Se guarda en tu cuenta.","📬 Antes de analizar, Mila.Desk revisa si tienes chats sin leer (con el puntito rojo de Amazon), porque al analizar Amazon les quita el puntito. Te avisa cuáles son: puedes ir a leerlos o analizar igual, y entonces les pone su propio puntito rojo.","📚 Sin topes al leer: el Hospital, Campañas para mis videos, Descargar mis videos, Buscar campañas y Lo que ya compré leen todo lo que Amazon tenga (antes hasta 2,000 videos, 2,000 campañas y 400 pedidos)."]},
     {version:"25.58.0",items:["🔔 Campañas nuevas para tus videos: una vez al día Mila.Desk revisa los productos de tus videos y, si hay campañas nuevas, te avisa con un número en el icono y una tarjeta en la ventanita.",
@@ -3426,12 +3573,12 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,cleanError,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
     buildConversationUpsertRow,shouldSyncResult,isRetryableStatus,retryAsync,paginateConversationIndex,
-    dedupeByContextToken,USER_BOUND_LOCAL_KEYS,filterBackupData,filterRestoreData,vipBrandsFor,setVipBrand,VIP_BRANDS_MAX,unreadChannelBrands,chatLinkParts,collabContact,creatorDeleteUrl,dayKey,STORE_VERSION,achievements,mediaKitViews,timeSavedAddDay,timeSavedByDay,TIME_SAVED_DAYS,ACTIVE_ANALYSIS_STATES,
+    dedupeByContextToken,USER_BOUND_LOCAL_KEYS,filterBackupData,filterRestoreData,vipBrandsFor,setVipBrand,VIP_BRANDS_MAX,unreadChannelBrands,chatLinkParts,collabContact,creatorDeleteUrl,chatMessageBody,translationKey,translationCacheKeep,TRANSLATION_CACHE_MAX,TRANSLATE_MAX_CHARS,dayKey,STORE_VERSION,achievements,mediaKitViews,timeSavedAddDay,timeSavedByDay,TIME_SAVED_DAYS,ACTIVE_ANALYSIS_STATES,
     isAnalysisActive,analysisStatusLabel,analysisFinishedLabel,chunk,
     formatMoney,formatRevenueFloor,estimateMonthlyRevenue,placementUnverifiedReason,
     parseAmazonPrice,addPriceObservation,summarizePriceHistory,formatPriceHistory,formatShortDateEs,
