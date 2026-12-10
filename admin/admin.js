@@ -1355,6 +1355,12 @@
       $('waMsg').textContent = url ? 'Guardado: todos lo ven en unos minutos.' : 'Guardado: el botón queda escondido.';
     } catch (error) { $('waMsg').textContent = error.message; }
   });
+  // Lost by accident in dc569b2: without it «Vista previa» and «Publicar aviso» did nothing (owner, 2026-12-09).
+  function formPoll() {
+    if (!$('annPollOn').checked) return null;
+    const options = [...document.querySelectorAll('[data-annopt]')].map(i => i.value.trim()).filter(Boolean);
+    return options.length < 2 ? 'La encuesta necesita al menos 2 respuestas.' : { q: $('annPollQ').value.trim(), options };
+  }
   async function loadAnnouncements() {
     try {
       const rows = await request('announcements?select=*&order=sent_at.desc&limit=30');
