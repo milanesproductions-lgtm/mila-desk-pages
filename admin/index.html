@@ -45,6 +45,7 @@ td.small{color:var(--m);font-size:12px}
 .ann-mini{display:flex;flex-direction:column;gap:5px;text-align:left;font:inherit;color:#fbf6f1;cursor:pointer;padding:16px 18px;border-radius:14px;border:1px solid rgba(255,244,235,.15);background:radial-gradient(120% 90% at 100% 0,rgba(255,88,0,.28),transparent 55%),linear-gradient(135deg,#1a1512,#120e0c)}
 .ann-mini:hover{border-color:#ff8a4c}.ann-mini .lab{font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#ff8a4c}
 .ann-mini .tt{font:900 18px/1.15 "Arial Black",Helvetica,sans-serif}.ann-mini .when{color:#ff8a4c;font-weight:700;font-size:12px}
+.ann-mini .pic{width:100%;max-height:140px;object-fit:contain;border-radius:10px;margin-bottom:4px}.msg.err{color:#f87171;font-weight:700}
 .ann-mini .bd{color:#e2d9d2;font-size:12.5px;white-space:pre-line;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
 .ann-mini .pl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-size:12px}.ann-mini .pl b{flex-basis:100%}
 .ann-mini .pl i{font-style:normal;font-weight:700;padding:5px 10px;border-radius:9px;border:1px solid rgba(255,138,76,.6);background:rgba(255,244,235,.06)}.ann-mini .pl i.on{background:#ff5800;color:#140a04;border-color:#ff5800}
@@ -302,20 +303,32 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <div class="grid2">
     <div>
       <h3>Nuevo aviso</h3>
-      <div class="row"><input id="annTitle" maxlength="120" placeholder="Título (por ejemplo: Clase en vivo hoy a las 8 pm)" style="flex:1;min-width:220px"></div>
+      <div class="row"><label class="hint">Tipo de aviso <select id="annKind"><option value="clase">Clase en vivo</option><option value="comunidad">Comunidad de WhatsApp</option><option value="novedad">Novedad de Mila.Desk</option><option value="recordatorio">Recordatorio</option><option value="general" selected>General (todos los espacios)</option></select></label>
+        <label class="hint">A quién le sale <select id="annAudience"><option value="all">A todos</option><option value="paying">Solo a quien paga</option><option value="trial">Solo a quien está en prueba o con días gratis</option><option value="free">Solo a quien no tiene plan</option></select></label></div>
+      <div id="annAudWarn" class="hint" style="color:#fbbf24" hidden>Ojo: quien tenga una versión de Mila.Desk anterior a la 25.63.0 lo verá aunque no sea de ese grupo.</div>
+      <div class="row" style="margin-top:8px"><input id="annTitle" maxlength="120" placeholder="Título" style="flex:1;min-width:220px"></div>
       <textarea id="annBody" maxlength="2000" rows="5" placeholder="Mensaje" style="width:100%;margin-top:8px"></textarea>
-      <div class="row" style="margin-top:8px"><input id="annLink" maxlength="500" placeholder="Enlace (Zoom, comunidad…) opcional, empieza con https://" style="flex:1;min-width:220px"><input id="annLinkLabel" maxlength="60" placeholder="Texto del botón (Entrar a Zoom)" style="width:210px"></div>
-      <div class="row" style="margin-top:8px"><input id="annLink2" maxlength="500" placeholder="Enlace de la comunidad (se guarda para el próximo aviso)" style="flex:1;min-width:220px"><input id="annLinkLabel2" maxlength="60" placeholder="Texto del botón (Unirme a la comunidad)" style="width:210px"></div>
-      <div class="row" style="margin-top:8px"><label class="hint">Empieza a salir (hora de Miami) <input id="annStart" type="datetime-local"></label><label class="hint">Sale de nuevo, como recordatorio <input id="annRemind" type="datetime-local"></label></div>
-      <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input id="annPollOn" type="checkbox"> Agregar encuesta (una pregunta con botones para responder)</label>
+      <div class="row" data-ann="img" style="margin-top:8px;align-items:center"><label class="hint">Imagen arriba del aviso (opcional, hasta 2 MB) <input id="annImgFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><img id="annImgThumb" alt="" style="max-height:48px;border-radius:6px" hidden><button id="annImgRemove" type="button" class="small" hidden>Quitar imagen</button><input id="annImg" type="hidden"></div>
+      <div class="row" data-ann="zoom" style="margin-top:8px"><input id="annLink" maxlength="500" placeholder="Enlace (Zoom, página…) opcional, empieza con https://" style="flex:1;min-width:220px"><input id="annLinkLabel" maxlength="60" placeholder="Texto del botón (Entrar a Zoom)" style="width:210px"></div>
+      <div class="row" data-ann="community" style="margin-top:8px"><input id="annLink2" maxlength="500" placeholder="Enlace de la comunidad (se guarda para el próximo aviso)" style="flex:1;min-width:220px"><input id="annLinkLabel2" maxlength="60" placeholder="Texto del botón (Unirme a la comunidad)" style="width:210px"></div>
+      <div class="row" data-ann="when" style="margin-top:8px"><label class="hint">Empieza a salir (hora de Miami) <input id="annStart" type="datetime-local"></label><label class="hint">Sale de nuevo, como recordatorio <input id="annRemind" type="datetime-local"></label></div>
+      <div class="row" data-ann="class" style="margin-top:8px"><label class="hint">Fecha y hora de la clase (hora de Miami) <input id="annUntil" type="datetime-local"></label><button id="annHourBefore" type="button" title="Pone el recordatorio 1 hora antes de la clase">Recordatorio 1 hora antes</button></div>
+      <div data-ann="poll"><label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input id="annPollOn" type="checkbox"> Agregar encuesta (una pregunta con botones para responder)</label>
       <div id="annPoll" hidden>
         <div class="row" style="margin-top:6px"><input id="annPollQ" maxlength="200" placeholder="Pregunta (opcional), por ejemplo: ¿Vas a entrar a la clase de hoy?" style="flex:1;min-width:220px"></div>
         <div class="row" style="margin-top:6px"><input data-annopt maxlength="60" value="Voy a asistir" placeholder="Respuesta 1" style="flex:1;min-width:140px"><input data-annopt maxlength="60" value="No puedo ir" placeholder="Respuesta 2" style="flex:1;min-width:140px"></div>
         <div class="row" style="margin-top:6px"><input data-annopt maxlength="60" placeholder="Respuesta 3 (opcional)" style="flex:1;min-width:140px"><input data-annopt maxlength="60" placeholder="Respuesta 4 (opcional)" style="flex:1;min-width:140px"></div>
+      </div></div>
+      <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input id="annEnOn" type="checkbox"> Agregar versión en inglés (para quien usa Mila.Desk en inglés)</label>
+      <div id="annEn" hidden>
+        <div class="row" style="margin-top:6px"><input id="annTitleEn" maxlength="120" placeholder="Title in English" style="flex:1;min-width:220px"></div>
+        <textarea id="annBodyEn" maxlength="2000" rows="4" placeholder="Message in English" style="width:100%;margin-top:6px"></textarea>
       </div>
-      <div class="row" style="margin-top:8px"><label class="hint">Fecha y hora de la clase (hora de Miami) <input id="annUntil" type="datetime-local"></label><button id="annHourBefore" type="button" title="Pone el recordatorio 1 hora antes de la clase">Recordatorio 1 hora antes</button><button id="annPreview" type="button"><i data-icon="eye"></i> Vista previa</button><button id="annCreate" class="primary" type="button"><i data-icon="send"></i> Publicar aviso</button></div>
-      <div class="hint">Puedes poner hasta dos enlaces; el de la comunidad se rellena solo con el último que usaste. Todas las horas son de Miami. «Empieza a salir» vacío: sale apenas lo publicas. «Sale de nuevo»: a esa hora le vuelve a salir a todos, también a quien ya lo cerró. La fecha y hora de la clase: salen en el aviso con «(hora de Miami)» y a esa hora el aviso se cierra solo y ya no sale más. Déjala vacía para que salga hasta que lo apagues. Solo sale un aviso a la vez: el más reciente que la persona no haya cerrado. La encuesta lleva de 2 a 4 respuestas; al responder, el aviso se cierra. Las respuestas solo llegan desde la versión 25.60.0.</div>
+      <div class="row" style="margin-top:10px"><button id="annPreview" type="button"><i data-icon="eye"></i> Ver en grande</button><button id="annCreate" class="primary" type="button"><i data-icon="send"></i> Publicar aviso</button><button id="annClear" type="button">Limpiar</button></div>
+      <div class="hint">Solo ves los espacios del tipo de aviso que elegiste; lo que queda escondido no se publica. Los espacios vacíos no salen en el aviso: sin enlace no hay botón y sin fecha de clase no sale ninguna hora (el aviso queda hasta que lo apagues). Todas las horas son de Miami. «Empieza a salir» vacío: sale apenas lo publicas. «Sale de nuevo»: a esa hora le vuelve a salir a todos, también a quien ya lo cerró. Solo sale un aviso a la vez: el más reciente que la persona no haya cerrado. La encuesta lleva de 2 a 4 respuestas. «A quién le sale», el inglés y la imagen funcionan desde la versión 25.63.0.</div>
       <div id="annMsg" class="msg" role="status"></div>
+      <h3 style="margin-top:14px">Así se verá</h3>
+      <div id="annLive"></div>
     </div>
     <div>
       <h3>Avisos publicados</h3>

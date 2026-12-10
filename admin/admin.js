@@ -1336,9 +1336,10 @@
     const poll = MilaCore.announcementPoll(a.poll);
     const links = [[a.link_url, a.link_label], [a.link2_url, a.link2_label]].filter(l => /^https:\/\/\S+$/.test(l[0] || ''));
     return `<button type="button" class="ann-mini" data-annpreview="${esc(a.id)}" title="Ver el aviso en grande">`
-      + `<span class="lab">Aviso de Mila.Desk</span><b class="tt">${esc(a.title)}</b>`
+      + (/^https:\/\/\S+$/.test(a.image_url || '') ? `<img class="pic" src="${esc(a.image_url)}" alt="" referrerpolicy="no-referrer">` : '')
+      + `<span class="lab">Aviso de Mila.Desk</span><b class="tt">${esc(a.title || 'Título del aviso')}</b>`
       + (a.expires_at ? `<span class="when">${esc(miami(a.expires_at))} (hora de Miami)</span>` : '')
-      + `<span class="bd">${esc(a.body)}</span>`
+      + `<span class="bd">${esc(a.body || 'Aquí va tu mensaje.')}</span>`
       + (poll ? `<span class="pl">${poll.q ? `<b>${esc(poll.q)}</b>` : ''}${poll.options.map((o, i) => `<i${i ? '' : ' class="on"'}>${esc(o)}</i>`).join('')}</span>` : '')
       + (links.length ? `<span class="pl">${links.map(([u, l], i) => `<i${i ? '' : ' class="on"'}>${esc(l || 'Abrir enlace')}</i>`).join('')}</span>` : '')
       + `</button>`;
@@ -1355,9 +1356,91 @@
       $('waMsg').textContent = url ? 'Guardado: todos lo ven en unos minutos.' : 'Guardado: el botón queda escondido.';
     } catch (error) { $('waMsg').textContent = error.message; }
   });
+  // Notice types (owner, 2026-12-09): each one shows only its fields; hidden fields are not published.
+  const ANN_KINDS = {
+    clase: { show: ['img', 'zoom', 'community', 'when', 'class', 'poll'], title: 'Clase en vivo hoy a las 8 pm', label: 'Entrar a Zoom', label2: 'Unirme a la comunidad' },
+    comunidad: { show: ['img', 'community', 'when'], title: 'Únete a la comunidad de WhatsApp', label2: 'Unirme a la comunidad' },
+    novedad: { show: ['img', 'zoom', 'when'], title: 'Nuevo en Mila.Desk', label: 'Ver más' },
+    recordatorio: { show: ['img', 'zoom', 'community', 'when', 'class'], title: 'Recordatorio: la clase empieza en 1 hora', label: 'Entrar a Zoom', label2: 'Unirme a la comunidad' },
+    general: { show: ['img', 'zoom', 'community', 'when', 'class', 'poll'], title: 'Título del aviso' }
+  };
+  const AUDIENCES = { all: 'A todos', paying: 'Solo quien paga', trial: 'Solo en prueba o días gratis', free: 'Solo sin plan' };
+  const annShown = id => !$(id).closest('[data-ann]')?.hidden;
+  const annVal = id => annShown(id) ? $(id).value.trim() : '';
+  function annKind() {
+    const k = ANN_KINDS[$('annKind').value] || ANN_KINDS.general;
+    document.querySelectorAll('#avisos [data-ann]').forEach(el => { el.hidden = !k.show.includes(el.dataset.ann); });
+    $('annTitle').placeholder = `Título (por ejemplo: ${k.title})`;
+    if (k.label && !$('annLinkLabel').value) $('annLinkLabel').value = k.label;
+    if (k.label2 && !$('annLinkLabel2').value) $('annLinkLabel2').value = k.label2;
+    annLive();
+  }
+  // Messages under the form: errors in red, so nothing fails without saying why (owner, 2026-12-09).
+  function annSay(text, error = false) { $('annMsg').textContent = text; $('annMsg').classList.toggle('err', error); }
+  // The form as a notice row (the same shape as the table), for the live preview and for publishing.
+  function formAnn() {
+    const poll = formPoll(), en = $('annEnOn').checked;
+    return { title: $('annTitle').value.trim(), body: $('annBody').value.trim(), audience: $('annAudience').value,
+      link_url: annVal('annLink'), link_label: annVal('annLinkLabel'), link2_url: annVal('annLink2'), link2_label: annVal('annLinkLabel2'),
+      expires_at: MilaCore.miamiToIso(annVal('annUntil')), starts_at: MilaCore.miamiToIso(annVal('annStart')), remind_at: MilaCore.miamiToIso(annVal('annRemind')),
+      poll: typeof poll === 'object' ? poll : null, pollError: typeof poll === 'string' ? poll : '', image_url: annVal('annImg'),
+      title_en: en ? $('annTitleEn').value.trim() : '', body_en: en ? $('annBodyEn').value.trim() : '' };
+  }
+  function annLive() {
+    try {
+      const a = formAnn();
+      $('annLive').innerHTML = miniHtml({ ...a, id: 'live' }) + (a.audience !== 'all' ? `<div class="hint">Le sale: ${esc(AUDIENCES[a.audience])}</div>` : '');
+      $('annAudWarn').hidden = a.audience === 'all';
+    } catch (error) { annSay(`No se pudo dibujar la vista previa: ${error.message}`, true); }
+  }
+  function annImage(url) {
+    $('annImg').value = url || '';
+    $('annImgThumb').hidden = !url; $('annImgRemove').hidden = !url;
+    if (url) $('annImgThumb').src = url;
+    annLive();
+  }
+  // The picture goes to the public bucket announcement-images (only admins upload; migration 20261210010000).
+  async function uploadAnnImage(file) {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { annSay('La imagen debe ser PNG, JPG, WEBP o GIF.', true); return; }
+    if (file.size > 2 * 1024 * 1024) { annSay('La imagen pesa más de 2 MB. Usa una más liviana.', true); return; }
+    annSay('Subiendo la imagen…');
+    try {
+      const c = await connection();
+      const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${file.type.split('/')[1].replace('jpeg', 'jpg')}`;
+      const response = await fetch(`${c.url}/storage/v1/object/announcement-images/${name}`, {
+        method: 'POST', headers: { apikey: c.key, Authorization: `Bearer ${c.token}`, 'Content-Type': file.type }, body: file });
+      if (!response.ok) throw new Error(response.status === 404 || response.status === 400 ? 'Falta activar en la base de datos las imágenes de avisos.' : `La nube respondió con un error (${response.status}).`);
+      annImage(`${c.url}/storage/v1/object/public/announcement-images/${name}`);
+      annSay('Imagen lista.');
+    } catch (error) { annSay(`No se pudo subir la imagen: ${error.message}`, true); }
+    finally { $('annImgFile').value = ''; }
+  }
+  function clearAnnForm() {
+    for (const id of ['annTitle', 'annBody', 'annLink', 'annLinkLabel', 'annUntil', 'annStart', 'annRemind', 'annTitleEn', 'annBodyEn']) $(id).value = '';
+    $('annPollOn').checked = false; $('annPoll').hidden = true; $('annEnOn').checked = false; $('annEn').hidden = true;
+    $('annAudience').value = 'all'; annImage('');
+    annKind();
+  }
+  // «Usar de nuevo» (owner, 2026-12-09): copies an old notice into the form, to change it and publish it as a new one.
+  function reuseAnnouncement(a) {
+    $('annKind').value = 'general'; annKind();
+    $('annTitle').value = a.title || ''; $('annBody').value = a.body || ''; $('annAudience').value = a.audience || 'all';
+    $('annLink').value = a.link_url || ''; $('annLinkLabel').value = a.link_label || '';
+    $('annLink2').value = a.link2_url || ''; $('annLinkLabel2').value = a.link2_label || '';
+    for (const id of ['annUntil', 'annStart', 'annRemind']) $(id).value = ''; // old times already passed
+    const poll = MilaCore.announcementPoll(a.poll);
+    $('annPollOn').checked = !!poll; $('annPoll').hidden = !poll;
+    if (poll) { $('annPollQ').value = poll.q || ''; document.querySelectorAll('[data-annopt]').forEach((i, n) => { i.value = poll.options[n] || ''; }); }
+    const en = !!(a.title_en && a.body_en);
+    $('annEnOn').checked = en; $('annEn').hidden = !en; $('annTitleEn').value = a.title_en || ''; $('annBodyEn').value = a.body_en || '';
+    annImage(a.image_url || '');
+    $('annTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    annSay('Copiado al formulario: cámbialo si quieres, pon las horas nuevas y publícalo como aviso nuevo.');
+  }
   // Lost by accident in dc569b2: without it «Vista previa» and «Publicar aviso» did nothing (owner, 2026-12-09).
   function formPoll() {
-    if (!$('annPollOn').checked) return null;
+    if (!$('annPollOn').checked || !annShown('annPollOn')) return null;
     const options = [...document.querySelectorAll('[data-annopt]')].map(i => i.value.trim()).filter(Boolean);
     return options.length < 2 ? 'La encuesta necesita al menos 2 respuestas.' : { q: $('annPollQ').value.trim(), options };
   }
@@ -1377,7 +1460,8 @@
         const state = !a.active ? '<span class="tag">Apagado</span>' : expired ? '<span class="tag">Terminó</span>' : waiting ? '<span class="tag warn">Programado</span>' : '<span class="tag ok">Saliendo</span>';
         return `<div class="item ann-item">${miniHtml(a)}`
           + `<div class="ann-when">${state} <small>${a.starts_at ? 'Empieza ' + esc(miami(a.starts_at)) : 'Enviado ' + esc(miami(a.sent_at))}${a.remind_at ? ' · recordatorio ' + esc(miami(a.remind_at)) : ''}${a.expires_at ? ' · se cierra ' + esc(miami(a.expires_at)) : ''} (hora de Miami)</small></div>`
-          + `<div class="row ann-actions"><button type="button" data-annpreview="${esc(a.id)}">${icon('eye')} Ver</button><button type="button" data-annresend="${esc(a.id)}">${icon('repeat')} Enviar de nuevo</button>`
+          + `<div class="ann-when">${a.audience && a.audience !== 'all' ? `<span class="tag warn">${esc(AUDIENCES[a.audience] || a.audience)}</span> ` : ''}${a.title_en && a.body_en ? '<span class="tag">Con inglés</span>' : ''}</div>`
+          + `<div class="row ann-actions"><button type="button" data-annpreview="${esc(a.id)}">${icon('eye')} Ver</button><button type="button" data-annreuse="${esc(a.id)}">${icon('pencil')} Usar de nuevo</button><button type="button" data-annresend="${esc(a.id)}">${icon('repeat')} Enviar de nuevo</button>`
           + `<button type="button" data-anntoggle="${esc(a.id)}" data-on="${a.active ? 1 : 0}">${a.active ? 'Apagar' : 'Encender'}</button>`
           + `<button type="button" data-anndelete="${esc(a.id)}" title="Eliminar">${icon('trash-2')} Eliminar</button></div>`
           + `${statsHtml(stats.get(a.id), a)}</div>`;
@@ -1386,32 +1470,32 @@
   }
   // Shows the notice exactly as people will see it (the same poster as on Creator Connections).
   function previewAnnouncement(a) {
-    if (!globalThis.MilaNoticePoster) return;
+    if (!globalThis.MilaNoticePoster) { annSay('No se pudo abrir la vista previa. Recarga la página.', true); return; }
     const ok = u => /^https:\/\/\S+$/.test(u || '') ? u : '';
     const link = ok(a.link_url), link2 = ok(a.link2_url);
-    MilaNoticePoster.preview({ poll: MilaCore.announcementPoll(a.poll), until: a.expires_at || '', id: 'preview', title: a.title || 'Título del aviso', body: a.body || 'Aquí va tu mensaje.', link, linkLabel: link ? (a.link_label || '') : '', link2, link2Label: link2 ? (a.link2_label || '') : '', sent_at: '' });
+    MilaNoticePoster.preview({ poll: MilaCore.announcementPoll(a.poll), until: a.expires_at || '', id: 'preview', title: a.title || 'Título del aviso', body: a.body || 'Aquí va tu mensaje.', link, linkLabel: link ? (a.link_label || '') : '', link2, link2Label: link2 ? (a.link2_label || '') : '', sent_at: '', image: ok(a.image_url) });
   }
   async function createAnnouncement() {
-    const title = $('annTitle').value.trim(), body = $('annBody').value.trim();
-    const link = $('annLink').value.trim(), label = $('annLinkLabel').value.trim(), until = $('annUntil').value;
-    const link2 = $('annLink2').value.trim(), label2 = $('annLinkLabel2').value.trim();
-    const startIso = MilaCore.miamiToIso($('annStart').value), remindIso = MilaCore.miamiToIso($('annRemind').value);
-    if (!title || !body) { $('annMsg').textContent = 'Escribe el título y el mensaje.'; return; }
-    const poll = formPoll();
-    if (typeof poll === 'string') { $('annMsg').textContent = poll; return; }
-    if ((link && !/^https:\/\/\S+$/.test(link)) || (link2 && !/^https:\/\/\S+$/.test(link2))) { $('annMsg').textContent = 'El enlace debe empezar con https:// y no llevar espacios.'; return; }
-    const untilIso = until ? MilaCore.miamiToIso(until) : null;
-    if (until && (!untilIso || Date.parse(untilIso) <= Date.now())) { $('annMsg').textContent = 'Esa fecha y hora (de Miami) ya pasó.'; return; }
-    if (remindIso && untilIso && Date.parse(remindIso) >= Date.parse(untilIso)) { $('annMsg').textContent = 'El recordatorio debe ser antes de la hora de la clase.'; return; }
-    if (remindIso && startIso && Date.parse(remindIso) <= Date.parse(startIso)) { $('annMsg').textContent = 'El recordatorio debe ser después de «Empieza a salir».'; return; }
-    $('annCreate').disabled = true;
+    const a = formAnn();
+    if (!a.title || !a.body) return annSay('Escribe el título y el mensaje.', true);
+    if (a.pollError) return annSay(a.pollError, true);
+    if ($('annEnOn').checked && (!a.title_en || !a.body_en)) return annSay('Escribe el título y el mensaje en inglés, o quita la versión en inglés.', true);
+    if ((a.link_url && !/^https:\/\/\S+$/.test(a.link_url)) || (a.link2_url && !/^https:\/\/\S+$/.test(a.link2_url))) return annSay('El enlace debe empezar con https:// y no llevar espacios.', true);
+    if (annVal('annUntil') && (!a.expires_at || Date.parse(a.expires_at) <= Date.now())) return annSay('Esa fecha y hora de la clase (de Miami) ya pasó.', true);
+    if (a.remind_at && a.expires_at && Date.parse(a.remind_at) >= Date.parse(a.expires_at)) return annSay('El recordatorio debe ser antes de la hora de la clase.', true);
+    if (a.remind_at && a.starts_at && Date.parse(a.remind_at) <= Date.parse(a.starts_at)) return annSay('El recordatorio debe ser después de «Empieza a salir».', true);
+    $('annCreate').disabled = true; annSay('Publicando…');
     try {
-      await request('announcements', { method: 'POST', body: { title, body, link_url: link || null, link_label: link ? (label || null) : null, ...(link2 ? { link2_url: link2, link2_label: label2 || null } : {}), expires_at: untilIso, ...(startIso ? { starts_at: startIso } : {}), ...(remindIso ? { remind_at: remindIso } : {}), ...(poll ? { poll } : {}) }, prefer: 'return=minimal' });
-      for (const id of ['annTitle', 'annBody', 'annLink', 'annLinkLabel', 'annUntil', 'annStart', 'annRemind']) $(id).value = '';
-      $('annPollOn').checked = false; $('annPoll').hidden = true;
-      $('annMsg').textContent = startIso ? 'Programado: empieza a salir a la hora que pusiste.' : 'Publicado. Le sale a todos en los próximos minutos.';
+      await request('announcements', { method: 'POST', body: { title: a.title, body: a.body, link_url: a.link_url || null, link_label: a.link_url ? (a.link_label || null) : null,
+        ...(a.link2_url ? { link2_url: a.link2_url, link2_label: a.link2_label || null } : {}), expires_at: a.expires_at,
+        ...(a.starts_at ? { starts_at: a.starts_at } : {}), ...(a.remind_at ? { remind_at: a.remind_at } : {}), ...(a.poll ? { poll: a.poll } : {}),
+        ...(a.audience !== 'all' ? { audience: a.audience } : {}), ...(a.image_url ? { image_url: a.image_url } : {}),
+        ...(a.title_en && a.body_en ? { title_en: a.title_en, body_en: a.body_en } : {}) }, prefer: 'return=minimal' });
+      const link2 = $('annLink2').value, label2 = $('annLinkLabel2').value; // the community link stays for the next notice
+      clearAnnForm(); $('annLink2').value = link2; $('annLinkLabel2').value = label2; annLive();
+      annSay(a.starts_at ? 'Programado: empieza a salir a la hora que pusiste.' : `Publicado. Le sale ${a.audience === 'all' ? 'a todos' : 'a «' + AUDIENCES[a.audience].toLowerCase() + '»'} en los próximos minutos.`);
       loadAnnouncements();
-    } catch (error) { $('annMsg').textContent = /poll/.test(error.message) ? 'Falta activar en la base de datos las encuestas.' : /link2/.test(error.message) ? 'Falta activar en la base de datos el segundo enlace.' : error.message; }
+    } catch (error) { annSay(/audience|image_url|title_en/.test(error.message) ? 'Falta activar en la base de datos las mejoras de avisos.' : /poll/.test(error.message) ? 'Falta activar en la base de datos las encuestas.' : error.message, true); }
     finally { $('annCreate').disabled = false; }
   }
   async function loadErrors() {
@@ -1615,17 +1699,27 @@
   // Reminder one hour before the class (the datetime-local value is Miami wall time: just subtract the hour).
   $('annHourBefore').addEventListener('click', () => {
     const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec($('annUntil').value);
-    if (!m) { $('annMsg').textContent = 'Primero pon la fecha y hora de la clase.'; return; }
+    if (!m) { annSay('Primero pon la fecha y hora de la clase.', true); return; }
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 1, +m[5]));
     $('annRemind').value = d.toISOString().slice(0, 16);
-    $('annMsg').textContent = '';
+    annSay(''); annLive();
   });
-  $('annPreview').addEventListener('click', () => previewAnnouncement({ title: $('annTitle').value.trim(), body: $('annBody').value.trim(), link_url: $('annLink').value.trim(), link_label: $('annLinkLabel').value.trim(), link2_url: $('annLink2').value.trim(), link2_label: $('annLinkLabel2').value.trim(), expires_at: MilaCore.miamiToIso($('annUntil').value), poll: typeof formPoll() === 'object' ? formPoll() : null }));
-  $('annPollOn').addEventListener('change', () => { $('annPoll').hidden = !$('annPollOn').checked; });
+  $('annPreview').addEventListener('click', () => { try { previewAnnouncement(formAnn()); } catch (error) { annSay(error.message, true); } });
+  $('annLive').addEventListener('click', () => { try { previewAnnouncement(formAnn()); } catch (error) { annSay(error.message, true); } });
+  $('annPollOn').addEventListener('change', () => { $('annPoll').hidden = !$('annPollOn').checked; annLive(); });
+  $('annEnOn').addEventListener('change', () => { $('annEn').hidden = !$('annEnOn').checked; annLive(); });
+  $('annKind').addEventListener('change', annKind);
+  $('annClear').addEventListener('click', () => { clearAnnForm(); annSay(''); });
+  $('annImgFile').addEventListener('change', () => uploadAnnImage($('annImgFile').files[0]));
+  $('annImgRemove').addEventListener('click', () => annImage(''));
+  // Live preview while writing (owner, 2026-12-09).
+  $('avisos').addEventListener('input', e => { if (e.target.closest('.grid2 > div:first-child')) annLive(); });
+  annKind();
   $('annRefresh').addEventListener('click', loadAnnouncements);
   $('annList').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.annpreview) { const a = annRows.find(r => r.id === b.dataset.annpreview); if (a) previewAnnouncement(a); return; }
+    if (b.dataset.annreuse) { const a = annRows.find(r => r.id === b.dataset.annreuse); if (a) reuseAnnouncement(a); return; }
     const id = b.dataset.annresend || b.dataset.anntoggle || b.dataset.anndelete; if (!id) return;
     if (b.dataset.anndelete && !confirm('¿Borrar este aviso? Ya no le saldrá a nadie.')) return;
     b.disabled = true;
@@ -1634,9 +1728,9 @@
       if (b.dataset.annresend) await request(path, { method: 'PATCH', body: { sent_at: new Date().toISOString(), active: true }, prefer: 'return=minimal' });
       else if (b.dataset.anntoggle) await request(path, { method: 'PATCH', body: { active: b.dataset.on !== '1' }, prefer: 'return=minimal' });
       else await request(path, { method: 'DELETE', prefer: 'return=minimal' });
-      $('annMsg').textContent = b.dataset.annresend ? 'Enviado de nuevo: le vuelve a salir a todos, también a quien ya lo cerró.' : '';
+      annSay(b.dataset.annresend ? 'Enviado de nuevo: le vuelve a salir a todos, también a quien ya lo cerró.' : '');
       loadAnnouncements();
-    } catch (error) { $('annMsg').textContent = error.message; b.disabled = false; }
+    } catch (error) { annSay(error.message, true); b.disabled = false; }
   });
   $('paddleOpen').addEventListener('click', () => window.open('https://vendors.paddle.com/transactions-v2', '_blank', 'noopener'));
   $('samplesRefresh').addEventListener('click', loadSamples);

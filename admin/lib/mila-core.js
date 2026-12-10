@@ -2569,10 +2569,11 @@
     }
     return first===null?null:new Date(first).toISOString().slice(0,10);
   }
-  // Owner, 2026-11-28: only Ysmalia, Mayde and Leidy Sanchez keep the 25–40 % tiers, for 6 months from their
-  // first paid charge; then, and for every other mentor, a flat 25 % (annual stays 25 USD fixed).
+  // Owner, 2026-11-28: only Ysmalia and Mayde keep the 25–40 % tiers, for 6 months from their first paid
+  // charge; then, and for every other mentor, a flat 25 % (annual stays 25 USD fixed). Leidy Sanchez moved
+  // to the flat 25 % on 2026-12-09 (owner), before anyone joined with her codes.
   // shortcut: matched by name; store a per-mentor plan in the mentors table if more exceptions appear.
-  const TIERED_MENTORS=["ysmalia","mayde","leidy sanchez"], FLAT_COMMISSION_RATE=0.25;
+  const TIERED_MENTORS=["ysmalia","mayde"], FLAT_COMMISSION_RATE=0.25;
   // Time (ms) until which a mentor earns by tiers; 0 = never; Infinity = her 6 months haven't started.
   function tieredUntil(name,payments){
     if(!TIERED_MENTORS.includes(String(name||"").trim().toLowerCase())) return 0;
@@ -3159,9 +3160,11 @@
     if(!want.size) return [];
     return (results||[]).filter(r=>r&&!old.has(r.asin)).map(r=>{
       const got=productWords(r.title); let same=0; for(const w of want) if(got.has(w)) same++;
-      const score=same/want.size, sameBrand=!!b&&String(r.title).toLowerCase().includes(b);
-      return {...r,score:Math.round(score*100),sameBrand};
-    }).filter(r=>r.sameBrand&&r.score>=70).sort((x,y)=>(y.sameBrand-x.sameBrand)||(y.score-x.score)).slice(0,3);
+      // Both ways (owner, 2026-12-07: «solo productos 100 % similares»): almost every word of hers is in
+      // the result, and the result is not another thing that only mentions it («Case for …»).
+      const score=same/want.size, back=got.size?same/got.size:0, sameBrand=!!b&&String(r.title).toLowerCase().includes(b);
+      return {...r,score:Math.round(Math.min(score,back+0.25)*100),sameBrand,back};
+    }).filter(r=>r.sameBrand&&r.score>=85&&r.back>=0.6).map(({back,...r})=>r).sort((x,y)=>(y.sameBrand-x.sameBrand)||(y.score-x.score)).slice(0,3);
   }
   // 💊 Recuperación (owner's request 2026-12-06): where a video stands after her title or cover change.
   // testing: its 7 days (or still too few looks) · healed: shows better now · failed: did not help.
@@ -3406,6 +3409,7 @@
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
+    {version:"25.62.0",items:["🩺 Hospital con dos botones: «Revisar mis videos» y «Revisar variantes». Mientras revisa, ves en grande «32 de 50».","🔴 Hospital: cada video rojo dice el motivo exacto (sin ASIN, el producto no se vende o no está disponible) y tiene su botón para editarlo en Amazon.","✋ Hospital: «Dejarlo así: no revisarlo más» en los videos rojos y naranjas. «No es el mismo producto» ahora se guarda en tu cuenta y ese color ya no se vuelve a revisar.","🎨 Etiquetar en Creator Hub: cada color que usas queda tachado con «✓ Usado» y ves «Ya usaste X de N».","📦 Campañas para mis videos: barra de progreso al aceptar y al enviar («Aceptando 2 de 5: marca»), y la foto del producto en cada campaña disponible.","⏱️ Si Amazon tarda más de un minuto en responder, Mila.Desk sigue con lo siguiente en vez de quedarse detenida."]},
     {version:"25.61.0",items:["🌐 Traducir en el chat de Creator Connections: debajo de cada mensaje, de la marca o tuyo, sale «Traducir» y la traducción al español sale en un cuadro debajo. Usa el traductor que trae Chrome, gratis y sin límite; con suscripción pagada, si Chrome no puede, traduce la IA (hasta 50 al día). Se apaga en Configuración → Funciones en Amazon.", "✍️ Tu respuesta en inglés: cuando escribes en el cuadro del chat salen «Traducir con Google», que cambia tu texto al inglés (con «Deshacer»), y, con suscripción pagada, «Traducir con IA», que corrige y mejora tu mensaje y te muestra el inglés con su español para que elijas «Usar esta respuesta». Nunca se envía solo.", "🩺 Hospital con «Consulta» y «Recuperación»: cuatro estados (Urgente, Hay que cambiarlo, En observación, Sano), «Qué hacer hoy» con los 5 videos que más lo necesitan, y la medición de cada arreglo desde que Amazon lo aprueba.", "🗑️ Hospital: en un video con varios productos, cada ASIN sale en verde o en rojo, y «Quitar ese producto del video» abre la edición en Amazon con el producto no disponible marcado en rojo. También «Buscar el producto nuevo» y buscar el mismo producto en otras páginas.", "🔎 Filtrar campañas: «Todas las campañas abiertas» es el botón principal, «Free Samples de la comunidad» pasa a ser un filtro y cada campaña tiene «Escribir a la marca».", "⏳ «Progreso del análisis» sale arriba de todo mientras corre, y un análisis que deja de avanzar ya no se queda «en curso» para siempre.", "💬 Configuración → Comunidad: «Dejar una reseña» y «Unirme a la comunidad de WhatsApp»."]},
     {version:"25.60.0",items:["📣 Encuestas en los avisos: algunos avisos traen una pregunta con botones para responder (por ejemplo «Voy a asistir» o «No puedo ir»). Tu respuesta le llega a Mila.Desk y el aviso se cierra.","🪪 Visitas de tu media kit: en el Área de trabajo, al abrir «Mi media kit», la tarjeta «Con Mila.Desk» muestra cuántas veces abrieron tu media kit publicado y cuántas en los últimos 7 días. Solo se cuenta el número, nada de quién lo visitó.","🏆 «Con Mila.Desk»: en el Área de trabajo, encima del Tiempo ahorrado, ves lo que llevas logrado con cada herramienta: campañas aceptadas y videos enviados, marcas a las que les escribiste y cuántas te respondieron, mensajes predeterminados usados, videos arreglados en el Hospital, videos descargados y pines creados.","▶️ «Analizar» ya no se detiene si no tienes Creator Connections abierto: Mila.Desk lo abre solo y empieza.","🆓 «Analizar conversaciones», Resultados y Colaboraciones son gratis: se arregló que a quien no tenía Premium le pedía activarlo al analizar.","⏳ Si pulsas «Analizar» mientras ya hay un análisis en marcha, sigue el que estaba y ves su progreso (antes lo daba por fallido).","💬 WhatsApp de la marca: en Colaboraciones, junto al correo y el formulario, guardas el WhatsApp de la marca y lo abres con un clic. Se guarda en tu cuenta.","🩺 Hospital: a los videos que ya no tienen dónde mostrarse les salen «Eliminar en Amazon» (abre tu lista de videos con ese video marcado en rojo y el botón «Eliminar» a la vista) y «Ocultar del Hospital»."]},
     {version:"25.59.0",items:["🧭 Barra de Mila.Desk en Amazon: tus herramientas y accesos directos arriba de Amazon y Creator Connections. Cada herramienta se abre en un cuadro encima de la página y sigue donde la dejaste al cerrarla. Se oculta con «Ocultar» o se apaga en Configuración → Funciones en Amazon.","⭐ Marcas VIP: en el chat de Creator Connections pulsa «★ VIP» para marcar a las marcas de confianza. Salen con estrella y borde dorado en la lista de Mensajes, primero en Colaboraciones y con estrella en Resultados y en «Escribir a marcas».","🔗 Enlaces en el chat: en Creator Connections, los enlaces y los ASIN que te mandan las marcas se abren con un clic en una pestaña nueva (en naranja). Se apaga en Configuración → Funciones en Amazon.","🌗 La barra de Mila.Desk sigue tu apariencia (oscuro, claro o automático) y tu color.","✉️ Correo o formulario: en Colaboraciones, a las marcas que piden escribirles por correo o llenar un formulario les guardas el correo (se copia con un clic) y el enlace del formulario. Filtro «Correo o formulario». Se guarda en tu cuenta.","✨ «ÁREA DE TRABAJO PREMIUM» en la ventanita abre el Área de trabajo con todas las herramientas (antes «Kit de trabajo»).","⏱ Tiempo ahorrado de hoy: la tarjeta del Área de trabajo muestra lo que ahorraste hoy (empieza de nuevo a las 12 de la medianoche) y el total. El detalle trae día por día y cada herramienta.","🤝 En Resultados, junto a «＋ COLAB.», el botón «ESTADO» agrega la marca a Colaboraciones ya con su etapa, de una vez; en las que ya están, muestra su etapa y la cambia ahí mismo.","🔴 Leer después: en el chat de Creator Connections pulsa «● Leer después» (encima del cuadro de mensaje) y la marca queda con un puntito rojo de Mila.Desk en la lista hasta que le respondas o pulses «✓ Ya lo leí». Se guarda en tu cuenta.","📬 Antes de analizar, Mila.Desk revisa si tienes chats sin leer (con el puntito rojo de Amazon), porque al analizar Amazon les quita el puntito. Te avisa cuáles son: puedes ir a leerlos o analizar igual, y entonces les pone su propio puntito rojo.","📚 Sin topes al leer: el Hospital, Campañas para mis videos, Descargar mis videos, Buscar campañas y Lo que ya compré leen todo lo que Amazon tenga (antes hasta 2,000 videos, 2,000 campañas y 400 pedidos)."]},
@@ -3522,19 +3526,28 @@
     const options=(Array.isArray(p&&p.options)?p.options:[]).map(o=>String(o||"").trim().slice(0,60)).slice(0,4);
     return options.length>=2&&options.every(Boolean)?{q:String(p.q||"").trim().slice(0,200),options}:null;
   }
-  function pickAnnouncement(rows,seen,now=Date.now()){
+  // audience (2026-12-09): the person's group from my_audience(); admins and unknown (null) see every notice.
+  function pickAnnouncement(rows,seen,now=Date.now(),audience=null){
+    const https=u=>/^https:\/\/\S+$/.test(u||"")?u:"";
     for(const a of Array.isArray(rows)?rows:[]){
       if(!a||!a.id||!a.title||!a.body||a.active===false)continue;
+      if(a.audience&&a.audience!=="all"&&audience&&audience!=="admin"&&a.audience!==audience)continue;
       if(a.expires_at&&Date.parse(a.expires_at)<=now)continue;
       if(a.starts_at&&Date.parse(a.starts_at)>now)continue;
       // Scheduled (2026-12-04): its start and its reminder count as sends once their time comes.
       const sent=[a.sent_at,a.starts_at,a.remind_at].filter(x=>x&&Date.parse(x)<=now).sort((x,y)=>Date.parse(y)-Date.parse(x))[0]||a.sent_at;
       if(seen&&seen[a.id]===sent)continue;
       return {id:String(a.id),title:String(a.title).slice(0,120),body:String(a.body).slice(0,2000),
-        link:/^https:\/\/\S+$/.test(a.link_url||"")?a.link_url:"",linkLabel:String(a.link_label||"").slice(0,60),
-        link2:/^https:\/\/\S+$/.test(a.link2_url||"")?a.link2_url:"",link2Label:String(a.link2_label||"").slice(0,60),until:a.expires_at||"",sent_at:sent,poll:announcementPoll(a.poll)};
+        link:https(a.link_url),linkLabel:String(a.link_label||"").slice(0,60),
+        link2:https(a.link2_url),link2Label:String(a.link2_label||"").slice(0,60),until:a.expires_at||"",sent_at:sent,poll:announcementPoll(a.poll),
+        // English version and picture (2026-12-09); the English one is used only when both texts are there.
+        titleEn:a.title_en&&a.body_en?String(a.title_en).slice(0,120):"",bodyEn:a.title_en&&a.body_en?String(a.body_en).slice(0,2000):"",image:https(a.image_url)};
     }
     return null;
+  }
+  // The notice's title and text in the person's language: English when it has an English version.
+  function announcementText(n,locale){
+    return /^en/i.test(String(locale||""))&&n&&n.titleEn&&n.bodyEn?{title:n.titleEn,body:n.bodyEn}:{title:n?n.title:"",body:n?n.body:""};
   }
   function releaseNotesSince(lastSeen,current,notes=RELEASE_NOTES){
     if(!lastSeen) return [];
@@ -3573,7 +3586,7 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,cleanError,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,announcementText,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,

@@ -100,7 +100,9 @@
     const top = el('div', 'top'), close = el('button', 'close', '✕');
     close.type = 'button'; close.title = t('Cerrar'); close.setAttribute('aria-label', t('Cerrar'));
     top.append(el('div', 'mark', 'M'), el('div', 'brand', 'Mila.Desk'), close);
-    const h1 = el('h1', '', n.title); h1.id = 'mila-news-title';
+    // English version when the person uses the extension in English (2026-12-09).
+    const text = globalThis.MilaCore?.announcementText ? MilaCore.announcementText(n, globalThis.MilaI18n ? MilaI18n.locale() : '') : n;
+    const h1 = el('h1', '', text.title); h1.id = 'mila-news-title';
     const foot = el('div', 'foot');
     const links = [[n.link, n.linkLabel, 'btn'], [n.link2, n.link2Label, n.link ? 'btn alt' : 'btn']].filter(l => l[0]);
     for (const [href, text, cls] of links) {
@@ -123,7 +125,10 @@
     foot.append(ok, el('span', 'small', t('Herramienta independiente: no afiliada ni respaldada por Amazon.')));
     // The class time, always in Miami time and saying so (owner, 2026-12-03).
     const when = n.until ? el('div', 'when', `${MilaCore.miamiText(n.until, globalThis.MilaI18n ? MilaI18n.locale() : 'es-DO')} (${t('hora de Miami')})`) : null;
-    glass.append(...[top, el('div', 'label', t('Aviso de Mila.Desk')), h1, when, el('p', 'lede notice', n.body), rsvp, foot].filter(Boolean));
+    // The owner's picture (2026-12-09): only https, as an image (never as HTML).
+    const pic = /^https:\/\/\S+$/.test(n.image || '') ? Object.assign(el('img', 'pic'), { src: n.image, alt: '', referrerPolicy: 'no-referrer' }) : null;
+    if (pic) pic.addEventListener('error', () => pic.remove());
+    glass.append(...[top, el('div', 'label', t('Aviso de Mila.Desk')), pic, h1, when, el('p', 'lede notice', text.body), rsvp, foot].filter(Boolean));
     root.append(el('style', '', CSS), back);
     // At that time the notice closes by itself (it stops showing everywhere then too).
     const left = n.until ? Date.parse(n.until) - Date.now() : NaN;
@@ -185,6 +190,7 @@ h1{margin:8px 0 6px;font:900 44px/1.05 "Arial Black",Helvetica,sans-serif;letter
 h1 em{font-style:normal;color:#ff5800}
 .lede{color:#e2d9d2;font-size:17px;max-width:36em;margin:0}
 .when{margin:2px 0 4px;color:#ff8a4c;font-weight:700;font-size:16px}
+.pic{display:block;width:100%;max-height:34vh;object-fit:contain;border-radius:14px;margin:4px 0 10px;background:rgba(255,244,235,.04)}
 .rsvp{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.rsvp .q{flex-basis:100%;font-weight:700}.lede.notice{white-space:pre-line;overflow-wrap:anywhere;max-height:45vh;overflow:auto;margin-top:6px}
 a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn.alt{background:rgba(255,244,235,.08);color:#fbf6f1;border:1px solid rgba(255,138,76,.6)}
