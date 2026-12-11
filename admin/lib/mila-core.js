@@ -3403,7 +3403,7 @@
   }
   // The version live in the Chrome Web Store (owner, 2026-12-05): Administración → En línea marks older
   // ones yellow. Update it the day Google approves a release (newer test builds count as up to date).
-  const STORE_VERSION="25.62.0";
+  const STORE_VERSION="25.63.0";
 
   // What's new (25.40.0, owner's request 2026-11-10). One entry per version with
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
