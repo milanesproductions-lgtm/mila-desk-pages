@@ -41,6 +41,8 @@ a:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid 
 a:focus-visible { border-radius: 8px; }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } button:hover:not(:disabled) { transform: none; } }
+.show-pass { display: flex; align-items: center; gap: 8px; font-weight: 500; cursor: pointer; }
+.show-pass input { width: 18px; height: 18px; }
 </style>
 </head>
 <body>
@@ -64,6 +66,7 @@ a:focus-visible { border-radius: 8px; }
         <label>Repite la contraseña
           <input id="confirmPassword" type="password" autocomplete="new-password" required>
         </label>
+        <label class="show-pass"><input id="showPassword" type="checkbox"> Mostrar contraseña</label>
         <p id="formStatus" class="status" role="alert"></p>
         <button id="savePassword" type="submit">Guardar contraseña</button>
       </form>
