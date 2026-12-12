@@ -77,5 +77,6 @@
   }
 
   $("resetForm").addEventListener("submit", submit);
+  $("showPassword").addEventListener("change", (e) => { const type = e.target.checked ? "text" : "password"; $("newPassword").type = type; $("confirmPassword").type = type; });
   show(token ? "viewForm" : "viewInvalid");
 })();
