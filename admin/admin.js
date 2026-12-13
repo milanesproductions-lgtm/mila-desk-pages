@@ -782,6 +782,7 @@
         <div class="eg-kpi hero"><span>Tu ganancia real</span><b>${esc(usd(t.realCents))}</b><small>${pct(t.realCents, t.grossCents)} % de lo cobrado, ya sin comisiones</small></div>
         <div class="eg-kpi"><span>Les debes a tus socias</span><b>${esc(usd(t.commissionOwedCents))}</b><small>${esc(usd(t.commissionCents))} ganadas en el período · ${esc(usd(t.commissionPaidCents))} pagadas</small></div>
       </div>
+      <div class="hint" style="margin:-6px 0 12px">Toca cualquier monto en dólares para verlo en pesos dominicanos.</div>
       ${funnelHtml(range)}
       ${waitCents > 0 ? `<div class="eg-wait">${icon('hourglass')} <span><b>En espera: ${esc(usd(waitCents))}</b> de comisiones que contarán en los próximos 30 días (${waiting.length} ${waiting.length === 1 ? 'cobro' : 'cobros'}; el primero cuenta el ${esc(new Date(nextRelease).toLocaleDateString('es-DO'))}). Todavía no se las debes: si hay un reembolso antes, no cuentan.</span></div>` : ''}
       <div class="eg-card"><h3>Adónde va cada dólar cobrado</h3>
@@ -883,7 +884,32 @@
       <div class="eg-funnel">${steps.map(([k, label, sub], i) => { const v = n(k), prev = i ? n(steps[i - 1][0]) : v; return `<div><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${v}</b><em>${i ? `${prev ? Math.round(v / prev * 100) : 0} % del paso anterior` : ''}</em><i style="width:${Math.max(2, Math.round(v / top * 100))}%"></i></div>`; }).join('')}</div>
       <div class="hint">Cuenta a toda la gente (sin filtro de origen) y sin tu cuenta. Quien se registró hace poco puede seguir en su prueba: todavía no ha tenido tiempo de pagar.</div></div>`;
   }
+  // Tap a dollar amount: its value in Dominican pesos at today's rate (owner, 2026-12-12).
+  async function dopRate() {
+    const day = new Date().toISOString().slice(0, 10);
+    let saved = null; try { saved = JSON.parse(localStorage.getItem('milaDopRate') || 'null'); } catch {}
+    if (saved?.day === day) return saved;
+    try {
+      const rate = Number((await (await fetch('https://open.er-api.com/v6/latest/USD')).json())?.rates?.DOP);
+      if (rate > 0) { const v = { rate, day }; localStorage.setItem('milaDopRate', JSON.stringify(v)); return v; }
+    } catch {}
+    return saved; // the last rate saved, or null
+  }
+  async function showDop(event) {
+    $('dopBox')?.remove();
+    const text = event.target.textContent || '';
+    if (text.length > 160 || !/ USD/.test(text)) return;
+    const box = Object.assign(document.createElement('div'), { id: 'dopBox' });
+    box.style.left = Math.min(event.clientX, innerWidth - 260) + 'px'; box.style.top = (event.clientY + 14) + 'px';
+    box.textContent = 'Buscando la tasa del peso…'; document.body.append(box);
+    const r = await dopRate(), rows = MilaCore.usdToDop(text, r?.rate);
+    if (!document.body.contains(box)) return;
+    box.innerHTML = rows.length ? `${rows.map(x => `<div>${esc(x.usd)} ≈ <b>${esc(x.dop)}</b></div>`).join('')}<small>1 USD = ${esc(r.rate.toFixed(2))} DOP · ${r.day === new Date().toISOString().slice(0, 10) ? 'tasa de hoy' : `tasa del ${esc(r.day)}`}; tu banco o PayPal puede dar un poco distinto</small>`
+      : 'No se pudo obtener la tasa del peso dominicano. Revisa tu internet.';
+  }
+  document.addEventListener('click', e => { if (!e.target.closest('#ganancias, #dopBox')) $('dopBox')?.remove(); });
   function earningsClick(event) {
+    showDop(event);
     const b = event.target.closest('button');
     if (!b) return;
     if (b.dataset.eperson) openPerson(b.dataset.eperson, 'pagos');
