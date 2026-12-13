@@ -823,7 +823,10 @@
       const x = paid[p.user_id] || (paid[p.user_id] = { n: 0, cents: 0, last: '' });
       x.n++; x.cents += Number(p.total_cents); if (String(p.occurred_at) > x.last) x.last = String(p.occurred_at);
     }
-    const rows = (upcoming.rows || []).filter(r => sameSource(mentors.get(r.user_id)));
+    const rows0 = (upcoming.rows || []).filter(r => sameSource(mentors.get(r.user_id)));
+    // A cancelled one replaced by another live subscription of the same person is a switch, not a
+    // cancellation (chistescontati, 2026-12-12: trial cancelled to start paying now).
+    const rows = rows0.filter(r => !(r.cancel_at && r.user_id && rows0.some(o => o !== r && o.user_id === r.user_id && !o.cancel_at)));
     const charging = rows.filter(r => r.next_at && !r.cancel_at && r.status !== 'paused');
     const within = d => charging.filter(r => Date.parse(r.next_at) - now <= d * day);
     const sum = list => list.reduce((a, r) => a + (Number(r.amount_cents) || 0), 0);
