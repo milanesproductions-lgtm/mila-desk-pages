@@ -2351,6 +2351,13 @@
   // 💰 Ganancias (owner, 2026-11-24): totals, months, where the money comes from and subscriptions.
   // payments: billing_payments rows with source (partner group or null); refunds carry positive
   // amounts. partners: [{name,kind}]; commissions: {earnedCents,paidCents,owedCents} already summed.
+  // Dollar amounts («1,234.56 USD», as the admin shows them) in Dominican pesos at a rate (owner, 2026-12-12).
+  function usdToDop(text,rate){
+    const r=Number(rate);
+    if(!(r>0)) return [];
+    return [...String(text||"").matchAll(/(-?[\d,]+\.\d{2}) USD/g)].map(m=>({usd:m[0],
+      dop:"RD$ "+(Number(m[1].replace(/,/g,""))*r).toLocaleString("es-DO",{minimumFractionDigits:2,maximumFractionDigits:2})}));
+  }
   function earningsSummary({payments=[],subscriptions=[],partners=[],commissions=null,grants=[],now=Date.now()}={}){
     const paid=p=>p?.kind==="charge"&&["completed","paid"].includes(p.status);
     const refund=p=>p?.kind==="refund"&&p.status==="approved";
@@ -3607,7 +3614,7 @@
     storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,campaignWatchMerge,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
     OUTREACH_LIMITS,outreachBrandRows,campaignFilterRows,campaignFilterView,campaignProductGroups,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
     recordScore,siblingsFromHtml,variantNamesFromHtml,colorSiblingsFromHtml,variantNeeds,sharedCampaignList,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
-    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
+    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,usdToDop,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
     ORIGIN,ACCESS_PLAN_LABELS,normalizeAccess,describeAccess,accessPlanLabel,trialOffer,profileInitial,identifiedSalesDays,redeemMessage,FEEDBACK_LIMITS,feedbackBrowser,feedbackCheck,feedbackMessage,
     COLLAB_STAGES,findCollaborationKey,parseReportMoney,parseSalesRow,mergeSalesDays,normalizeCcDays,mergeCcDays,withCcEarnings,salesCatalog,salesProductsKey,SALES_PANEL_ENABLED,parseLinkedProductRow,salesLinkedKey,keepLinkedProducts,ownSalesCatalog,keepSalesProducts,salesProductFromFacts,addSalesProducts,pricesForDate,deduceDaySales,isConversationListMarker,isCreatorConnectionsUrl,pickConversationTab,ANALYSIS_SNAPSHOT_KEYS,cancelledAnalysisState,FEATURE_SWITCHES,normalizeFeatures,videoCoverUrl,videoDurationSecs,videoCoverStats,videoHealth,acceptedCampaignUrl,campaignIdFromUrl,sameBrand,acceptedCampaignsForBrand,mergeAcceptedCampaigns,unlinkedAcceptedCampaigns,campaignLabel
   });
