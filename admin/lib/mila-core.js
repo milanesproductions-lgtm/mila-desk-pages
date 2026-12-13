@@ -2381,7 +2381,8 @@
       if(s?.status==="on_trial"&&s.access==="active"){ subs.trial++; if(yearly(s)) subs.trialAnnual++; }
       else if(s?.status==="active"){ subs.active++; if(yearly(s)) subs.annual++; else subs.monthly++; }
       else if(s?.status==="past_due") subs.pastDue++;
-      if(s?.status==="canceled"&&String(s.updated_at||"").slice(0,7)===thisMonth) subs.canceledThisMonth++;
+      // Not a cancellation when the same person has another live subscription (switched plans, 2026-12-12).
+      if(s?.status==="canceled"&&String(s.updated_at||"").slice(0,7)===thisMonth&&!(s.user_id&&(subscriptions||[]).some(o=>o!==s&&o?.user_id===s.user_id&&["active","on_trial","past_due"].includes(o?.status)))) subs.canceledThisMonth++;
     }
     // shortcut: fixed income uses list prices (20 USD a month, 180 USD a year); read each subscription's price if discounts become common.
     subs.recurringCents=subs.monthly*2000+Math.round(subs.annual*18000/12);
