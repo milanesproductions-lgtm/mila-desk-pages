@@ -52,7 +52,7 @@
     const p = data.partner, influencer = p.kind === 'influencer', now = Date.now();
     // The alliance starts on the first paid charge of one of her people (owner, 2026-11-24).
     const allianceFrom = MilaCore.firstPaidCharge(data.payments);
-    $('who').textContent = `${p.name}${allianceFrom ? ` · alianza desde el ${day(allianceFrom + 'T12:00:00')}` : ' · tu alianza empieza con la primera suscripción pagada'}${p.active === false ? ' · alianza terminada' : ''}`;
+    $('who').textContent = `${p.name}${allianceFrom ? ` · alianza de ${MilaCore.ALLIANCE_MONTHS} meses desde el ${day(allianceFrom + 'T12:00:00')}` : ` · tu alianza de ${MilaCore.ALLIANCE_MONTHS} meses empieza con la primera suscripción pagada`}${p.active === false ? ' · alianza terminada' : ''}`;
     document.title = `Mila.Desk · Panel de colaboración de ${p.name}`;
     // Her own access, small, under her name (owner's request 2026-11-22).
     const acc = p.access, accUntil = Date.parse(acc?.expires_at || '');
@@ -76,17 +76,16 @@
             : `<b>${paying} de ${min} alumnos pagando</b><small>Al llegar a ${min} alumnos pagando, tu Premium es gratis. Mientras tanto, puedes pagar tu suscripción en Mila.Desk → la tuerca → Tu acceso.</small><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${min}" aria-valuenow="${Math.min(paying, min)}" style="height:8px;border-radius:5px;background:var(--l);margin-top:8px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round(Math.min(1, paying / min) * 100)}%;background:var(--o)"></i></div>`)
           : `<b>Tu Premium es gratis</b><small>No pagas Premium por tu alianza con Mila.Desk.</small>`;
     }
-    // The rate she earns this month so far (mentors only; an influencer earns fixed amounts).
-    const r = MilaCore.mentorRateNow({ payments: data.payments, now, name: p.name });
     $('rateNow').hidden = influencer;
-    if (!influencer && r.flat) $('rateNow').innerHTML = 'Ganas el <b>25 %</b> de lo que paga cada alumno con plan mensual, sin importar cuántos sean.';
-    else if (!influencer) $('rateNow').innerHTML = (r.students
-      ? `Este mes estás ganando el <b>${Math.round(r.rate * 100)} %</b> porque ${r.students === 1 ? 'ya pagó 1 alumno' : `ya pagaron ${r.students} alumnos`} con plan mensual en ${esc(monthName(r.month))}.`
-      : `Este mes todavía no ha pagado ningún alumno con plan mensual. Con la primera ganas el <b>25 %</b>.`)
-      + (r.next && r.students ? `<small>Con ${r.next.missing} ${r.next.missing === 1 ? 'alumno más' : 'alumnos más'} pagando este mes (${r.next.students} en total) subes al ${Math.round(r.next.rate * 100)} % de todo el mes.</small>` : '')
-      + (!r.next ? '<small>Ya estás en el porcentaje más alto.</small>' : '')
-      + `<small>Los escalones valen ${r.tieredUntil ? `hasta el ${day(r.tieredUntil + 'T12:00:00')}` : 'durante 6 meses desde la primera suscripción pagada'}; después ganas el 25 % fijo.</small>`;
-    const c = MilaCore.mentorCommissions({ payments: data.payments, payouts: data.payouts, now, kind: p.kind, name: p.name });
+    $('rateNow').innerHTML = 'Ganas el <b>25 %</b> de lo que queda de cada pago mensual, después del impuesto y la comisión de Paddle, sin importar cuántos alumnos sean.';
+    const c = MilaCore.mentorCommissions({ payments: data.payments, payouts: data.payouts, now, kind: p.kind, from: p.commission_from });
+    // Commissions on pause (owner, 2026-12-11): her people stay linked to her, no amounts yet.
+    const paused = p.commission_from === null;
+    $('paused').hidden = !paused;
+    $('paused').innerHTML = '<b>Tus comisiones están en pausa</b><small>Tus referidos quedan guardados a tu nombre. Cuando se activen, ganas por los cobros que se hagan desde ese día; los anteriores no generan comisión.</small>';
+    if (paused) $('rateNow').hidden = true;
+    for (const id of ['nextPay', 'money', 'rules']) $(id).hidden = paused;
+    for (const id of ['pending', 'months']) $(id).closest('section').hidden = paused;
 
     // Money: what she is owed now, what waits, totals.
     const monthEnd = new Date(); monthEnd.setMonth(monthEnd.getMonth() + 1, 1); monthEnd.setHours(0, 0, 0, 0);
@@ -97,16 +96,16 @@
       [c.earnedCents, 'Ganado en total'], [c.paidCents, 'Ya te pagamos'], [thisMonth?.commissionCents || 0, 'Confirmado de pagos de este mes']
     ].map(([v, t, cls]) => `<div class="stat ${cls || ''}"><b>${usd(v)}</b><span>${t}</span></div>`).join('');
     const nextTotal = c.owedCents + releasing;
-    $('nextPay').textContent = nextTotal >= 2500
+    $('nextPay').textContent = nextTotal >= MilaCore.COMMISSION_MIN_CENTS
       ? `Si no hay reembolsos, a fin de ${monthName(new Date().toISOString().slice(0, 7))} tendrías unos ${usd(nextTotal)} por cobrar.`
-      : `Por ahora llevas ${usd(nextTotal)} para el próximo pago; se paga al llegar a 25 USD (lo que falte se acumula).`;
+      : `Por ahora llevas ${usd(nextTotal)} para el próximo pago; se paga al llegar a 50 USD (lo que falte se acumula).`;
     $('rules').innerHTML = (influencer
       ? ['Ganas 5 USD por cada persona que pague su primer mes con tu código, o 15 USD si paga el plan anual (una sola vez por persona).',
         'Mientras la persona está en sus días de prueba no hay comisión.']
-      : [r.flat ? 'Alumnos con plan mensual: el 25 % fijo de lo que paga cada uno.'
-        : 'Alumnos con plan mensual: del 25 % al 40 % de lo que paga, según cuántos pagan en el mes (1–25: 25 %, 26–50: 30 %, 51–99: 35 %, 100+: 40 %), durante tus primeros 6 meses; después, 25 % fijo.',
-        'Alumnos con plan anual: 25 USD fijos cada año que pagan (no cuentan para subir el porcentaje).'])
-      .concat(['Cada pago cuenta 30 días después de cobrado, si no hubo reembolso ni reclamo.', 'Si un pago se reembolsa después de pagarte, se descuenta del siguiente pago.'])
+      : ['Alumnos con plan mensual: el 25 % fijo de lo que queda de cada pago, después del impuesto y la comisión de Paddle.',
+        'Alumnos con plan anual: 25 USD fijos cada año que pagan.'])
+      .concat(['Desde el 1 de enero de 2027, si la persona paga impuesto en su país, ese impuesto se reparte mitad y mitad entre tú y Mila.Desk.',
+        'Cada pago cuenta 30 días después de cobrado, si no hubo reembolso ni reclamo.', 'Si un pago se reembolsa después de pagarte, se descuenta del siguiente pago.'])
       .map(t => `<li>${esc(t)}</li>`).join('');
 
     // Waiting payments.
@@ -129,7 +128,7 @@
     const socialCodes = new Set((data.codes || []).filter(x => x.offer === 'mila').map(x => x.code));
     const students = (data.students || []).map(s => ({ ...s, state: MilaCore.mentorStudentState(s, now), origin: socialCodes.has(s.code) ? 'redes' : 'curso' }));
     const count = {}; for (const s of students) count[s.state] = (count[s.state] || 0) + 1;
-    $('studentStats').innerHTML = [['', 'Todos', students.length], ...Object.entries(STATE).filter(([k]) => count[k] || k === 'pagando' || k === 'gratis').map(([k, [t]]) => [k, t, count[k]])]
+    $('studentStats').innerHTML = [['', 'Todos', students.length], ...Object.entries(STATE).filter(([k]) => count[k] || k === 'pagando' || k === 'gratis').map(([k, [t]]) => [k, t, count[k] || 0])]
       .concat(socialCodes.size ? [['o:curso', 'De tu curso', students.filter(s => s.origin === 'curso').length], ['o:redes', 'De tus redes', students.filter(s => s.origin === 'redes').length]] : [])
       .map(([k, t, n]) => `<button type="button" class="stat ${filter === k ? 'on' : ''}" data-filter="${k}"><b>${n}</b><span>${t}</span></button>`).join('');
     const shown = students.filter(s => !filter || s.state === filter || filter === 'o:' + s.origin);
