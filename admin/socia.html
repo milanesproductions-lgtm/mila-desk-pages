@@ -62,7 +62,7 @@ td.small{color:var(--m);font-size:12px}
 button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.96);filter:brightness(.88)}
 </style>
 <meta name="robots" content="noindex,nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://sbbcjnsyljjdljoihack.supabase.co; img-src 'self' data: blob: https:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://sbbcjnsyljjdljoihack.supabase.co https://open.er-api.com; img-src 'self' data: blob: https:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <link rel="stylesheet" href="admin-web.css">
 </head>
@@ -88,6 +88,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
     </section>
     <section>
       <h2>Tus ganancias</h2>
+      <div class="rate" id="paused" hidden></div>
       <div class="rate" id="rateNow" hidden></div>
       <p class="hint" id="nextPay"></p>
       <div class="stats" id="money"></div>
@@ -101,7 +102,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
     </section>
     <section>
       <h2>Comisión por mes</h2>
-      <p class="hint">El mes es el del pago de tu alumno. Lo confirmado se te paga una vez al mes; si no llega a 25 USD, se acumula.</p>
+      <p class="hint">El mes es el del pago de tu alumno. Lo confirmado se te paga una vez al mes; si no llega a 50 USD, se acumula.</p>
       <div id="months"></div>
     </section>
     <section>
