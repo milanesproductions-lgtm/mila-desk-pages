@@ -13,6 +13,8 @@
   // Who brought each person (name of the code group they redeemed), shown as «Afiliado de …».
   let mentors = new Map();
   let mentorAccounts = []; // each mentor's linked account (admin_mentor_accounts)
+  // A mentor who redeemed her own code is not her own affiliate (ysmaliarodriguezc, owner 2026-12-14).
+  const selfAffiliate = (id, mentor) => !!mentor && mentorAccounts.some(a => a.user_id === id && a.name.toLowerCase() === String(mentor).trim().toLowerCase());
   async function loadMentors() {
     try { const rows = await rpc('admin_user_mentors'); mentors = new Map((Array.isArray(rows) ? rows : []).filter(r => r.mentor).map(r => [r.user_id, r.mentor])); }
     catch { mentors = new Map(); }
@@ -128,9 +130,30 @@
   };
   const agoText = at => { if (!at) return 'nunca'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 24 * 60 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
   let people = [];
+  // Storefront photos (owner 2026-12-14): asked to the extension, 3 at a time, for rows without one.
+  // On the web admin there is no extension: the initial stays. Kept here so a re-render shows them at once.
+  const photoCache = new Map();
+  let photoBusy = false;
+  async function loadPhotos() {
+    const put = () => document.querySelectorAll('#onlineList a.av[data-handle]').forEach(a => {
+      const url = photoCache.get(a.dataset.handle);
+      if (url && !a.querySelector('img')) { const img = document.createElement('img'); img.src = url; img.alt = ''; img.referrerPolicy = 'no-referrer'; a.firstChild ? a.replaceChild(img, a.firstChild) : a.prepend(img); }
+    });
+    put();
+    if (photoBusy || !globalThis.chrome?.runtime?.sendMessage) return;
+    photoBusy = true;
+    try {
+      const todo = [...new Set([...document.querySelectorAll('#onlineList a.av[data-handle]')].filter(a => !a.querySelector('img')).map(a => a.dataset.handle))].filter(h => !photoCache.has(h));
+      const worker = async () => { for (let h; (h = todo.shift());) {
+        const r = await chrome.runtime.sendMessage({ type: 'MILA_ADMIN_STOREFRONT_PHOTO', handle: h }).catch(() => null);
+        photoCache.set(h, r?.ok ? r.photo || '' : ''); put();
+      } };
+      await Promise.all([worker(), worker(), worker()]);
+    } finally { photoBusy = false; }
+  }
   function renderOnline() {
     // Without the admin herself (owner, 2026-12-01): she knows she is online.
-    people = MilaCore.onlinePeople({ overview: Array.isArray(presence) ? presence : [], signups, subs: [...subStates.values()], mentors, links: amazonLinks }).filter(p => p.user_id !== me);
+    people = MilaCore.onlinePeople({ overview: Array.isArray(presence) ? presence : [], signups, subs: [...subStates.values()], mentors: new Map([...mentors].filter(([id, m]) => !selfAffiliate(id, m))), links: amazonLinks }).filter(p => p.user_id !== me);
     const online = people.filter(p => p.online);
     $('onlineBadge').hidden = !online.length; $('onlineBadge').textContent = online.length;
     $('onlineCardCount').textContent = online.length;
@@ -139,14 +162,53 @@
     $('onlineViewHint').textContent = ONLINE_HINTS[onlineView] || '';
     const q = $('onlineSearch').value.trim().toLowerCase(), plan = $('onlinePlan').value;
     const list = people.filter(ONLINE_VIEWS[onlineView][0]).filter(p => (!plan || p.plan === plan) && (!q || String(p.username).toLowerCase().includes(q)));
-    // Green: the store version or newer; yellow: older (owner, 2026-12-05). Without a version, no color.
-    const store = MilaCore.STORE_VERSION || '';
+    // Green: the newest version; yellow: even one behind (owner, 2026-12-14). The newest = the store's
+    // or a newer one somebody already has (it came out before STORE_VERSION was updated here).
+    const store = people.map(p => p.version).filter(Boolean).reduce((a, v) => MilaCore.compareVersions(v, a) > 0 ? v : a, MilaCore.STORE_VERSION || '');
     const verClass = p => !store || !p.version ? '' : MilaCore.compareVersions(p.version, store) < 0 ? 'ver-old' : 'ver-ok';
-    $('onlineList').innerHTML = list.length ? list.slice(0, 300).map(p => `<div class="item person ${p.online ? 'on-now' : ''} ${verClass(p)}" title="${verClass(p) === 'ver-old' ? `Versión vieja: la de la tienda es ${esc(store)}` : ''}" data-person="${esc(p.user_id)}" role="button" tabindex="0">
-        <div><b>${p.online ? '<span class="dot on"></span> ' : ''}${esc(p.username || 'Sin usuario')}</b> ${partnerTag(p.user_id) || `<span class="tag">${esc(MilaCore.PLAN_LABELS[p.plan])}</span>${p.mentor ? ` <span class="tag">de ${esc(p.mentor)}</span>` : ''}`}
-          <small>Última vez: ${esc(agoText(p.at))}${p.version ? ' · versión ' + esc(p.version) : ''}</small></div>
-        <div class="nums"><span><b>${p.visitsToday}</b> hoy</span><span><b>${p.visitsWeek}</b> semana</span><span><b>${p.visitsTotal}</b> total</span></div></div>`).join('')
+    // Redesign (owner 2026-12-14): plan = left border + chip; online = pulsing green ring on the photo;
+    // version = text only. Photo (storefront) opens the storefront; the rest of the row opens the card.
+    const day = ms => new Date(ms).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
+    const left = ms => Math.max(0, Math.ceil((ms - Date.now()) / 864e5));
+    const planText = p => {
+      const base = MilaCore.PLAN_LABELS[p.plan] || p.plan, u = p.until;
+      if (!u) return p.plan === 'regalo' || p.plan === 'codigo' ? base + ' · sin fecha' : base;
+      if (p.plan === 'pagando') return `${base} · renueva ${day(u)}`;
+      if (p.plan === 'prueba') return `${base} · quedan ${left(u)} días`;
+      if (p.plan === 'fallido') return `${base} · le quedan ${left(u)} días`;
+      return p.plan === 'gratis' ? base : `${base} · hasta ${day(u)}`;
+    };
+    const PLAN_ICON = { pagando: 'credit-card', prueba: 'hourglass', fallido: 'triangle-alert', regalo: 'gift', codigo: 'ticket' };
+    // The same icon as her «Mentora / Influencer / Afiliado» tag (owner 2026-12-14).
+    const partnerIcon = id => {
+      const a = mentorAccounts.find(x => x.user_id === id);
+      const kind = a && mentorRows.find(m => m.name.toLowerCase() === a.name.toLowerCase())?.kind || 'mentora';
+      return kind === 'influencer' ? 'smartphone' : kind === 'mila' ? 'gift' : 'graduation-cap';
+    };
+    const students = name => [...mentors].filter(([id, m]) => m === name && !selfAffiliate(id, m)).length;
+    const roleChip = id => {
+      const a = mentorAccounts.find(x => x.user_id === id); if (!a) return '';
+      const kind = mentorRows.find(m => m.name.toLowerCase() === a.name.toLowerCase())?.kind || 'mentora';
+      const n = students(a.name), who = kind === 'influencer' ? 'Influencer' : kind === 'mila' ? 'Afiliado' : 'Mentora';
+      return `<span class="chip role">${icon(kind === 'influencer' ? 'smartphone' : kind === 'mila' ? 'gift' : 'graduation-cap')} ${who}${n ? ` · ${n} afil.` : ''}</span>`;
+    };
+    const avatar = p => {
+      const handle = amazonLinks.get(p.user_id)?.handle || '', url = MilaCore.storefrontUrl ? MilaCore.storefrontUrl(handle) : '';
+      const cached = photoCache.get(handle), face = cached ? `<img src="${esc(cached)}" alt="" referrerpolicy="no-referrer">` : esc((p.username || '?').trim().charAt(0).toUpperCase() || '?');
+      return url ? `<a class="av" href="${esc(url)}" target="_blank" rel="noopener" title="Abrir su storefront" data-avatar data-handle="${esc(handle)}">${face}<i></i></a>` : `<span class="av">${face}<i></i></span>`;
+    };
+    $('onlineList').innerHTML = list.length ? list.slice(0, 300).map(p => {
+      const ver = !p.version ? '<span class="ver">sin versión</span>' : verClass(p) === 'ver-old' ? `<span class="ver old" title="La más nueva es ${esc(store)}">${esc(p.version)} · vieja</span>` : `<span class="ver ok">${icon('check')} ${esc(p.version)}</span>`;
+      const partner = mentorAccounts.some(x => x.user_id === p.user_id);
+      return `<div class="item person pr ${p.online ? 'on' : ''} pl-${esc(p.plan)}" data-person="${esc(p.user_id)}" role="button" tabindex="0">
+        ${avatar(p)}
+        <div class="nm"><b>${esc(p.username || 'Sin usuario')}${partner ? ` <span class="pmark" title="Socia de Mila.Desk">${icon(partnerIcon(p.user_id))}</span>` : ''}${p.isNew ? ` <span class="newtag" title="Se registró el ${esc(date(p.createdAt))}">Nuevo</span>` : ''}</b><small>${p.online ? 'En línea ahora' : esc(agoText(p.at)[0].toUpperCase() + agoText(p.at).slice(1))}</small></div>
+        <div class="chips"><span class="chip plan ${p.plan === 'pagando' ? 'solid' : ''}">${PLAN_ICON[p.plan] ? icon(PLAN_ICON[p.plan]) + ' ' : ''}${esc(planText(p))}</span>${roleChip(p.user_id)}${p.mentor ? `<span class="chip from">${icon('graduation-cap')} Afil. de ${esc(p.mentor)}</span>` : ''}</div>
+        ${ver}
+        <div class="nums"><span><b>${p.visitsToday}</b> hoy</span><span><b>${p.visitsWeek}</b> semana</span><span><b>${p.visitsTotal}</b> total</span></div></div>`;
+    }).join('')
       : `<div class="empty">${esc(ONLINE_VIEWS[onlineView][2])}</div>`;
+    loadPhotos();
   }
   // Uso de herramientas (owner, 2026-11-30): what ⏱ Tiempo ahorrado counts on her computers and the
   // videos she sent, from her cloud copy (25.56.0 or newer). Other clicks are not counted yet.
@@ -164,7 +226,7 @@
         ${use.since ? `<span>Contando desde</span><b>${esc(date(new Date(Number(use.since)).toISOString()))}</b>` : ''}</div>`;
   }
   async function openPerson(id, tab = '') {
-    const p = people.find(x => x.user_id === id) || MilaCore.onlinePeople({ overview: Array.isArray(presence) ? presence : [], signups, subs: [...subStates.values()], mentors, links: amazonLinks }).find(x => x.user_id === id);
+    const p = people.find(x => x.user_id === id) || MilaCore.onlinePeople({ overview: Array.isArray(presence) ? presence : [], signups, subs: [...subStates.values()], mentors: new Map([...mentors].filter(([id, m]) => !selfAffiliate(id, m))), links: amazonLinks }).find(x => x.user_id === id);
     if (!p) return;
     const box = $('onlineDetail');
     box.hidden = false;
@@ -542,12 +604,7 @@
   const mentorAccount = name => mentorAccounts.find(a => a.name.toLowerCase() === name.toLowerCase()) || null;
   // Influencer gets a phone and a type tag next to the name (owner's request, 2026-11-23).
   const partnerBadge = kind => kind === 'mila' ? { icon: icon('gift'), tag: ' <span class="tag">Administración · Mila.Desk</span>' } : kind === 'influencer' ? { icon: icon('smartphone'), tag: ' <span class="tag">Influencer</span>' } : { icon: icon('graduation-cap'), tag: ' <span class="tag">Mentor</span>' };
-  // In «En línea», a mentor or influencer shows what she is instead of her plan (owner, 2026-12-01).
-  const partnerTag = userId => {
-    const a = mentorAccounts.find(x => x.user_id === userId); if (!a) return '';
-    const kind = mentorRows.find(m => m.name.toLowerCase() === a.name.toLowerCase())?.kind || 'mentora';
-    return kind === 'influencer' ? `<span class="tag ok">${icon('smartphone')} Influencer</span>` : kind === 'mila' ? `<span class="tag ok">${icon('gift')} Afiliado</span>` : `<span class="tag ok">${icon('graduation-cap')} Mentor</span>`;
-  };
+
   const mentorTag = userId => { const a = mentorAccounts.find(x => x.user_id === userId); return a ? ` <span class="tag ok">${icon('graduation-cap')} Mentor ${esc(a.name)}</span>` : ''; };
   const LINK_ERRORS = { not_found: 'No hay ninguna cuenta con ese correo o usuario.', ambiguous: 'Ese dato coincide con más de una cuenta: usa el correo.', no_name: 'Falta el nombre del mentor.' };
   // 🤝 Her own Premium (owner, 2026-12-05): «No paga», «Paga» or «Gratis desde N alumnos pagando».
@@ -556,12 +613,12 @@
     if (!p || !mentorAccount(name)) return '';
     const rule = p.rule || 'gratis', min = Number(p.min) || 20, paying = Number(p.paying) || 0;
     const btn = (r, label) => `<button type="button" class="${rule === r ? 'primary' : ''}" data-ppremium="${esc(r)}" data-pname="${esc(name)}" aria-pressed="${rule === r}">${label}</button>`;
-    const now = rule === 'gratis' ? 'Tiene Premium gratis por ser socia.'
-      : rule === 'paga' ? (p.pays ? 'Paga su suscripción.' : 'Le toca pagar su suscripción: todavía no la ha puesto.')
+    const now = rule === 'gratis' ? (p.pays ? 'Está marcada como gratis, pero tiene su propia suscripción.' : 'Tiene Premium gratis por ser socia.')
+      : rule === 'paga' ? (p.pays ? 'Tiene su propia suscripción y la paga. Si está en prueba, se le cobra al terminar.' : 'Le toca pagar su suscripción: todavía no la ha puesto.')
       : paying >= min ? `Tiene ${paying} alumnos pagando: su Premium es gratis.` : `Tiene ${paying} de ${min} alumnos pagando: todavía no tiene Premium gratis.`;
     return `<h3>Su Premium</h3>
       <div class="row">${btn('gratis', 'No paga Premium')}${btn('paga', 'Paga Premium')}${btn('desde', `Gratis desde ${min} alumnos pagando`)}<label class="hint">Cuántos <input type="number" data-ppmin min="1" max="500" value="${min}" style="width:64px"></label></div>
-      <div class="hint">${esc(now)}${p.pays && rule !== 'paga' && (rule === 'gratis' || paying >= min) ? ' Ojo: tiene su propia suscripción en Paddle; cancélala o ponle el descuento para no cobrarle.' : ''} Para cambiar el número, escríbelo en «Cuántos» y pulsa «Gratis desde…». Se revisa al cambiarlo y cada día. Lo ve en su panel.</div>`;
+      <div class="hint">${esc(now)}${p.pays && rule !== 'paga' && (rule === 'gratis' || paying >= min) ? ' Ojo: tiene su propia suscripción en Paddle; si va a pagar, pulsa «Paga Premium» (su suscripción sigue igual); si es gratis, cancélala o ponle el descuento para no cobrarle.' : ''} Para cambiar el número, escríbelo en «Cuántos» y pulsa «Gratis desde…». Se revisa al cambiarlo y cada día. Lo ve en su panel.</div>`;
   }
   function accountHtml(name) {
     const a = mentorAccount(name);
@@ -589,7 +646,7 @@
   const firstPaidOf = key => MilaCore.firstPaidCharge(mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key));
   function renderMentors() {
     const names = mentorNames();
-    const newForm = `<div class="item"><div style="flex:1"><b>＋ Nuevo mentor</b><div class="row" style="margin-top:6px"><input data-newname placeholder="Nombre (así se llamará su lista)" maxlength="80" style="flex:1;min-width:160px"><input data-mwho placeholder="Correo o usuario de su cuenta" style="flex:1;min-width:200px"><button type="button" class="primary" data-mnew>Crear</button></div><small>Después le agregas los códigos desde su ficha.</small></div></div>`;
+    const newForm = `<div class="item"><div style="flex:1"><b>＋ Nuevo mentor</b><div class="row" style="margin-top:6px"><input data-newname placeholder="Nombre (así se llamará su lista)" maxlength="80" style="flex:1;min-width:160px"><input data-mwho placeholder="Correo o usuario de su cuenta" style="flex:1;min-width:200px"><button type="button" class="primary" data-mnew>Crear</button></div><small>Después le agregas los códigos desde su ficha. Empieza con las comisiones en pausa; se activan ahí mismo.</small></div></div>`;
     if (!names.length) { $('mentorList').innerHTML = newForm + '<div class="hint">Todavía no hay mentores.</div>'; return; }
     const now = Date.now();
     if (currentMentor && !names.some(n => n.toLowerCase() === currentMentor.toLowerCase())) currentMentor = '';
@@ -597,10 +654,10 @@
       $('mentorList').innerHTML = newForm + names.map(name => {
         const key = name.toLowerCase();
         const sum = MilaCore.mentorSummary({ codes: allCodes.filter(c => String(c.label || '').trim().toLowerCase() === key),
-          students: uniqueStudents(mentorStudents.filter(s => String(s.mentor || '').toLowerCase() === key)), mentor: mentorRows.find(m => m.name.toLowerCase() === key) || null, now, kind: mentorRows.find(m => m.name.toLowerCase() === key)?.kind, firstPaidAt: firstPaidOf(key) });
+          students: uniqueStudents(mentorStudents.filter(s => String(s.mentor || '').toLowerCase() === key && !selfAffiliate(s.user_id, s.mentor))), mentor: mentorRows.find(m => m.name.toLowerCase() === key) || null, now, kind: mentorRows.find(m => m.name.toLowerCase() === key)?.kind, firstPaidAt: firstPaidOf(key) });
         const warn = sum.alerts.filter(a => a.kind === 'warn').length;
         const acc = mentorAccount(name), badge = partnerBadge(mentorRows.find(m => m.name.toLowerCase() === key)?.kind);
-        return `<div class="item"><div><b>${badge.icon} ${esc(name)}</b>${badge.tag}<small>${mentorRows.find(m => m.name.toLowerCase() === key)?.kind === 'mila' ? 'Códigos que da Mila.Desk directamente · ' : acc ? `${icon('user')} ${esc(acc.username || acc.email || '')} · ` : `${icon('user')} sin cuenta vinculada · `}${sum.count.pagando} pagando · ${sum.count.gratis} en periodo gratis · ${sum.used} de ${sum.codes} códigos usados${warn ? ` · ${icon('triangle-alert')} ${warn} ${warn === 1 ? 'aviso' : 'avisos'}` : ''}</small></div>`
+        return `<div class="item"><div><b>${badge.icon} ${esc(name)}</b>${badge.tag}<small>${mentorRows.find(m => m.name.toLowerCase() === key)?.kind === 'mila' ? 'Códigos que da Mila.Desk directamente · ' : acc ? `${icon('user')} ${esc(acc.username || acc.email || '')} · ` : `${icon('user')} sin cuenta vinculada · `}${sum.count.pagando} pagando · ${sum.count.gratis} en periodo gratis · ${sum.used} de ${sum.codes} códigos usados${mentorRows.find(m => m.name.toLowerCase() === key)?.commission_from === null ? ' · comisiones en pausa' : ''}${warn ? ` · ${icon('triangle-alert')} ${warn} ${warn === 1 ? 'aviso' : 'avisos'}` : ''}</small></div>`
           + `<div class="actions"><button type="button" class="primary" data-mopen="${esc(name)}">Abrir ${icon('arrow-right')}</button></div></div>`;
       }).join('');
       return;
@@ -608,9 +665,9 @@
     $('mentorList').innerHTML = names.filter(n => n.toLowerCase() === currentMentor.toLowerCase()).map(name => {
       const key = name.toLowerCase();
       const codes = allCodes.filter(c => String(c.label || '').trim().toLowerCase() === key), socialCodes = new Set(codes.filter(c => c.offer === 'mila').map(c => c.code));
-      const students = uniqueStudents(mentorStudents.filter(s => String(s.mentor || '').toLowerCase() === key));
+      const students = uniqueStudents(mentorStudents.filter(s => String(s.mentor || '').toLowerCase() === key && !selfAffiliate(s.user_id, s.mentor)));
       const mentor = mentorRows.find(m => m.name.toLowerCase() === key) || null;
-      const sum = MilaCore.mentorSummary({ codes, students, mentor, now, kind: mentor?.kind, firstPaidAt: firstPaidOf(key) });
+      const sum = MilaCore.mentorSummary({ codes, students, mentor, now, kind: mentor?.kind, firstPaidAt: firstPaidOf(key), freeYear: (partnerPremium[mentor?.name]?.rule || 'gratis') === 'gratis' });
       const filter = mentorFilter.get(key) || '';
       const shown = students.filter(s => !filter || MilaCore.mentorStudentState(s, now) === filter);
       const last = codes.slice().sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))[0] || {};
@@ -750,7 +807,7 @@
     for (const m of mentorRows) {
       if (m.kind === 'mila' || (earningsSource !== null && m.name.toLowerCase() !== String(earningsSource).toLowerCase())) continue;
       const key = m.name.toLowerCase(), payouts = mentorPayouts.filter(p => String(p.mentor || '').toLowerCase() === key);
-      const c = MilaCore.mentorCommissions({ payments: mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key), payouts, now: Date.now(), kind: m.kind, name: m.name });
+      const c = MilaCore.mentorCommissions({ payments: mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key), payouts, now: Date.now(), kind: m.kind, from: m.commission_from });
       commissions.earnedCents += c.months.filter(x => inRange(x.month, range)).reduce((a, x) => a + x.commissionCents, 0);
       commissions.paidCents += payouts.filter(p => inRange(String(p.paid_at || '').slice(0, 7), range)).reduce((a, p) => a + Number(p.amount_cents || 0), 0);
       commissions.owedCents += c.owedCents;
@@ -937,20 +994,18 @@
   function commissionHtml(name) {
     const key = name.toLowerCase();
     const payouts = mentorPayouts.filter(p => String(p.mentor || '').toLowerCase() === key);
-    const kind = mentorRows.find(m => m.name.toLowerCase() === key)?.kind || 'mentora';
+    const row = mentorRows.find(m => m.name.toLowerCase() === key), kind = row?.kind || 'mentora';
+    // New partners start on pause (owner, 2026-12-11): their people are saved, no commission until activated.
+    if (row?.commission_from === null) return `<h3>Comisiones</h3><div class="alert warn">En pausa: sus referidos quedan guardados, pero no gana comisión.</div>
+      <div class="row" style="margin-top:8px"><button type="button" class="primary" data-mcommission="${esc(row.name)}">${icon('banknote')} Activar comisiones</button><span class="hint">Gana por los cobros desde ese momento, también de los referidos que ya tiene.</span></div>`;
     const own = mentorPayments.filter(p => String(p.mentor || '').toLowerCase() === key);
-    const c = MilaCore.mentorCommissions({ payments: own, payouts, now: Date.now(), kind, name });
-    const until = MilaCore.tieredUntil(name, own);
-    const until6 = Number.isFinite(until) && until > 0 ? new Date(until).toLocaleDateString('es-DO') : '';
-    const monthlyRule = !until || until <= Date.now()
-      ? 'Plan mensual: 25 % fijo, sin importar cuántos alumnos paguen.'
-      : `Plan mensual: 1–25 alumnos pagando en el mes: 25 %; 26–50: 30 %; 51–99: 35 %; 100 o más: 40 %, ${until6 ? `hasta el ${until6}` : 'durante 6 meses desde su primer cobro'}; después, 25 % fijo.`;
+    const c = MilaCore.mentorCommissions({ payments: own, payouts, now: Date.now(), kind, from: row?.commission_from });
     const monthName = m => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('es-DO', { month: 'long', year: 'numeric' });
     return `<h3>Comisiones</h3>
       <div class="stats">${[[usd(c.pendingEstimateCents), `próximas comisiones, aprox. (${c.pendingCount} ${c.pendingCount === 1 ? 'cobro' : 'cobros'} de menos de 30 días)`], [usd(c.owedCents), 'por pagarle'], [usd(c.earnedCents), 'ganado en total'], [usd(c.paidCents), 'ya pagado']].map(([n, t]) => `<div class="stat"><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join('')}</div>
-      <div class="hint">Sobre lo que te queda a ti de cada cobro (después del impuesto y la comisión de Paddle), menos reembolsos. Un cobro cuenta a los 30 días. ${kind === 'influencer' ? 'Influencer: una sola vez por persona, en su primer cobro: 5 USD si es mensual, 15 USD si es anual.' : `${monthlyRule} Plan anual: 25 USD fijos por cada año pagado (no cuenta para el porcentaje).`} Con menos de 25 USD por pagar, se acumula.</div>
+      <div class="hint">Sobre lo que te queda a ti de cada cobro (después del impuesto y la comisión de Paddle), menos reembolsos. Un cobro cuenta a los 30 días. ${kind === 'influencer' ? 'Influencer: una sola vez por persona, en su primer cobro: 5 USD si es mensual, 15 USD si es anual.' : `Plan mensual: 25 % fijo, sin importar cuántos alumnos paguen. Plan anual: 25 USD fijos por cada año pagado.`} Con menos de 50 USD por pagar, se acumula.</div>
       ${c.months.length ? `<div class="tablewrap"><table><thead><tr><th>Mes del cobro</th><th>Mensuales</th><th>Neto tuyo</th><th>%</th><th>Fijos (anual o influencer)</th><th>Comisión</th></tr></thead><tbody>${c.months.slice().reverse().map(m => `<tr><td>${esc(monthName(m.month))}</td><td>${m.students}</td><td>${esc(usd(m.netCents))}</td><td>${m.students ? Math.round(m.rate * 100) + ' %' : '—'}</td><td>${m.fixedCount ? `${m.fixedCount} · ${esc(usd(m.fixedCents))}` : '—'}</td><td><b>${esc(usd(m.commissionCents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="hint">Todavía no hay cobros con 30 días. Los pagos se guardan desde el 16 de noviembre de 2026.</div>'}
-      <div class="row" style="margin-top:8px"><button type="button" class="${c.canPay ? 'primary' : ''}" data-mpayout="${esc(name)}" data-owed="${c.owedCents}">${icon('banknote')} Registrar un pago a ${esc(name)}</button>${c.canPay ? '' : c.owedCents > 0 ? '<span class="hint">Todavía no llega a 25 USD: se acumula para el próximo mes.</span>' : ''}</div>
+      <div class="row" style="margin-top:8px"><button type="button" class="${c.canPay ? 'primary' : ''}" data-mpayout="${esc(name)}" data-owed="${c.owedCents}">${icon('banknote')} Registrar un pago a ${esc(name)}</button>${c.canPay ? '' : c.owedCents > 0 ? '<span class="hint">Todavía no llega a 50 USD: se acumula para el próximo mes.</span>' : ''}</div>
       ${payouts.length ? `<div class="list" style="margin-top:8px">${payouts.map(p => `<div class="item"><div><b>${esc(usd(p.amount_cents))}</b><small>pagado el ${esc(new Date(`${p.paid_at}T12:00:00`).toLocaleDateString('es-DO'))}${p.note ? ` · ${esc(p.note)}` : ''}</small></div></div>`).join('')}</div>` : ''}`;
   }
   // Opening a mentor shows only her panel, like another screen of this page; «Volver» or any
@@ -1004,12 +1059,24 @@
     }
     if (b.dataset.ppremium) {
       const rule = b.dataset.ppremium, name = b.dataset.pname, min = Number(card.querySelector('[data-ppmin]')?.value) || 20;
-      if (rule === 'paga' && !confirm(`${name} pierde su Premium gratis ahora y tendrá que poner su tarjeta. ¿Seguir?`)) return;
+      // With her own subscription (paying or in trial) nothing changes for her: no warning.
+      if (rule === 'paga' && !partnerPremium[name]?.pays && !confirm(`${name} pierde su Premium gratis ahora y tendrá que poner su tarjeta. ¿Seguir?`)) return;
       b.disabled = true;
       try {
         const r = await rpc('admin_set_partner_premium', { p_name: name, p_rule: rule, p_min: Math.min(500, Math.max(1, Math.round(min))) });
         if (!r?.ok) throw new Error('No se encontró a esa socia.');
         msg.textContent = r.done === 'gift' ? `${name}: ahora tiene Premium gratis.` : r.done === 'removed' ? `${name}: se le quitó el Premium gratis.` : r.done === 'alert' ? `${name}: tiene su propia suscripción; te llega un correo para cancelarla.` : `Guardado: ${name}.`;
+        await loadMentorPanel();
+      } catch (error) { msg.textContent = error.message; b.disabled = false; }
+      return;
+    }
+    if (b.dataset.mcommission) {
+      const name = b.dataset.mcommission;
+      if (!confirm(`¿Activar las comisiones de ${name}? Ganará por los cobros desde este momento. No se puede volver a poner en pausa.`)) return;
+      b.disabled = true;
+      try {
+        if (!await rpc('admin_activate_commissions', { p_name: name })) throw new Error('No se encontró a esa persona.');
+        msg.textContent = `Comisiones activadas: ${name}.`;
         await loadMentorPanel();
       } catch (error) { msg.textContent = error.message; b.disabled = false; }
       return;
@@ -1026,7 +1093,7 @@
         // that day, never shorten it (no end date, admin, or a later date stay as they are).
         const yearEnd = kind === 'mentora' ? MilaCore.mentorFreeYearEnd(startedAt) : null, a = mentorAccount(b.dataset.msave);
         // Only for «No paga Premium»: the other two rules decide her access themselves.
-        if (yearEnd && a && (partnerPremium[b.dataset.msave]?.rule || 'gratis') === 'gratis' && a.plan !== 'admin' && !(a.plan && !a.expires_at) && !(Date.parse(a.expires_at || '') >= Date.parse(endOfDay(yearEnd)))) {
+        if (yearEnd && a && (partnerPremium[b.dataset.msave]?.rule || 'gratis') === 'gratis' && !partnerPremium[b.dataset.msave]?.pays && a.plan !== 'admin' && !(a.plan && !a.expires_at) && !(Date.parse(a.expires_at || '') >= Date.parse(endOfDay(yearEnd)))) {
           const r = await rpc('admin_grant_access', { p_who: a.email, p_expires_at: endOfDay(yearEnd), p_note: `Mentor ${a.name}: año gratis de la alianza` });
           if (r?.ok) msg.textContent += ` Su año de Premium gratis quedó hasta el ${yearEnd.split('-').reverse().join('/')}.`;
         }
@@ -1048,6 +1115,13 @@
         if (!r?.ok) { msg.textContent = r?.reason === 'taken' ? `Esa cuenta ya está vinculada al mentor ${r.mentor}.` : LINK_ERRORS[r?.reason] || 'No se pudo vincular.'; b.disabled = false; return; }
         msg.textContent = b.dataset.munlink ? `Cuenta desvinculada de ${name}.` : `Cuenta vinculada a ${name}.`;
         await loadMentorPanel();
+        // New partners start on «Paga Premium» (owner, 2026-12-16). Her subscription or trial stays as it is;
+        // someone who has a gift keeps it until the admin decides.
+        const acc = b.dataset.munlink ? null : mentorAccount(name);
+        if (acc && !['regalo', 'admin'].includes(acc.plan) && (partnerPremium[name]?.rule || 'gratis') === 'gratis') {
+          await rpc('admin_set_partner_premium', { p_name: name, p_rule: 'paga', p_min: 20 });
+          await loadMentorPanel();
+        }
         if (b.dataset.mnew !== undefined) showMentor(name);
       } catch (error) { msg.textContent = error.message; b.disabled = false; }
       return;
@@ -1692,7 +1766,14 @@
   $('onlineCard').addEventListener('click', () => showSection('enlinea'));
   $('onlineSearch').addEventListener('input', renderOnline);
   $('onlinePlan').addEventListener('change', renderOnline);
-  $('onlineList').addEventListener('click', e => { const p = e.target.closest('[data-person]'); if (p) openPerson(p.dataset.person); });
+  $('onlineList').addEventListener('click', e => {
+    if (e.target.closest('[data-avatar]')) return;
+    const p = e.target.closest('[data-person]'); if (!p) return;
+    // A click on or right around the photo (its green ring, its edge) opens the storefront too (owner 2026-12-14).
+    const av = p.querySelector('a.av[href]'), r = av?.getBoundingClientRect();
+    if (r && e.clientX >= r.left - 8 && e.clientX <= r.right + 8 && e.clientY >= r.top - 8 && e.clientY <= r.bottom + 8) { window.open(av.href, '_blank', 'noopener'); return; }
+    openPerson(p.dataset.person);
+  });
   $('onlineList').addEventListener('keydown', e => { const p = e.target.closest('[data-person]'); if (p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPerson(p.dataset.person); } });
   $('onlineDetail').addEventListener('click', e => {
     if (e.target === $('onlineDetail') || e.target.closest('[data-odclose]')) { $('onlineDetail').hidden = true; return; }
