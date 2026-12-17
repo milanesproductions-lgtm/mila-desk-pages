@@ -760,8 +760,12 @@
     // The change counts from when Mila.Desk saw it in her list: that is when Amazon approved it.
     // The result is shown live and is final once there are enough looks (owner, 2026-12-06).
     const enough=after.looks>=CHANGE_MIN_LOOKS&&now-at>=CHANGE_MIN_DAYS*864e5;
+    const hits=l.filter(s=>Number(s.at)>=at&&((Number(s.gh)||0)+(Number(s.ch)||0))>0).length;
+    // Only the products changed (e.g. one that no longer sold was removed) and the video already showed
+    // well and still shows: nothing to wait for, it is healthy now (owner, 2026-12-09).
+    if(ch.kind==="asins"&&before?.level==="strong"&&hits>0)
+      return {...base,phase:"done",verdict:"better",text:tr("Cambiaste los productos (ASIN) el {date} y el video se sigue mostrando: antes salía {b} de cada 10 visitas y desde el cambio salió en {h} de {n} revisiones. Está sano: no hace falta esperar.",{date:shortDay(at),b,h:hits,n:after.looks})};
     if(now<until&&!enough){
-      const hits=l.filter(s=>Number(s.at)>=at&&((Number(s.gh)||0)+(Number(s.ch)||0))>0).length;
       const live=!after.looks?tr("Todavía no hay revisiones desde entonces: pulsa «Revisar mis videos» más tarde.")
         :hits?tr("Ya se está mostrando: salió en {h} de {n} revisiones desde el cambio.",{h:hits,n:after.looks})+(b!=null?" "+tr("Antes salía {b} de cada 10 visitas.",{b}):"")
         :tr("Todavía no ha salido en {n} revisiones desde el cambio.",{n:after.looks});
@@ -944,6 +948,16 @@
     return Object.values(groups).flatMap(g=>Array.isArray(g)?g:Object.values(g||{}));
   }
 
+  // Pay per click of one ASIN (Creator Connections «Sponsored Products», spcc/search): dollars per
+  // click and remaining budget, or null when Amazon does not pay this product by the click.
+  function clickPayFromSearch(raw,asin){
+    const list=[raw,raw?.responses?.[0]].map(r=>r?.asinInfoList||r?.results||r?.products).find(Array.isArray)||[];
+    const row=list.find(r=>String(r?.asin||"").toUpperCase()===asin), perClick=Number(row?.expectedRevenuePerClick);
+    if(!row) return null;
+    const budget=String(row.budgetAvailabilityScore||"").toUpperCase();
+    return {perClick:perClick>0?perClick:null,budget:["HIGH","MEDIUM","LOW"].includes(budget)?budget:""};
+  }
+
   // Open opportunities for one ASIN: still recruiting and not already joined.
   function toOpenOpportunities(rows,asin,joinedIds=new Set()){
     const out=[];
@@ -1012,6 +1026,38 @@
       const {tier,...rest}=kind;
       return {...ad,...rest};
     });
+  }
+
+  // 🔎 Marks on Amazon search results (owner, 2026-12-11; idea seen in Oink, our own code).
+  // Discount from the tile itself: the crossed-out price and the coupon text (no extra request).
+  function searchTileDeal(listPrice,price,couponText){
+    const lp=Number(listPrice), p=Number(price), txt=String(couponText||"");
+    const off=lp>0&&p>0&&p<lp?Math.round(100*(1-p/lp)):0;
+    const pct=txt.match(/(\d{1,2})\s*%/), usd=txt.match(/\$\s?(\d+(?:\.\d{1,2})?)/);
+    return {off:off>=1&&off<100?off:0, coupon:pct?pct[1]+" %":usd?"$"+usd[1]:""};
+  }
+  // One product's mark: its best open campaign or the one already accepted, pay per click, and
+  // whether the creator already talked with that brand (labelOf: brand name → outreachLabel kind).
+  function searchMark({asin,open,ads,pay,labelOf,now=Date.now()}){
+    const mine=(ads||[]).filter(ad=>Array.isArray(ad?.asins)&&ad.asins.includes(asin)&&!campaignLifecycle(ad,now).ended)
+      .sort((a,b)=>(b.ratePercent||0)-(a.ratePercent||0))[0];
+    const best=(open||[]).slice().sort((a,b)=>(b.ratePercent||0)-(a.ratePercent||0))[0];
+    const campaign=mine?{rate:Number(mine.ratePercent)||0,accepted:true,brand:mine.brand||""}
+      :best?{rate:Number(best.ratePercent)||0,accepted:false,brand:best.brand||"",count:(open||[]).length}:null;
+    const brands=[...new Set([mine?.brand,...(open||[]).map(c=>c.brand)].filter(Boolean))];
+    const kinds=labelOf?brands.map(b=>labelOf(b)).filter(k=>k&&k!=="new"):[];
+    const order=["collab","replied","sent","wrote"];
+    const talked=kinds.sort((a,b)=>order.indexOf(a)-order.indexOf(b))[0]||"";
+    return {asin,campaign,pay:pay&&(pay.perClick||pay.budget)?{perClick:pay.perClick||null,accepted:!!pay.accepted}:null,talked,checked:open!=null};
+  }
+  // Filters of the bar above the results; a product not checked yet stays visible.
+  function searchMarkShown(mark,deal,f={}){
+    if(!mark) return true;
+    if(f.campaign&&!mark.campaign) return false;
+    if(f.pay&&!mark.pay) return false;
+    if(f.discount&&!(deal?.off||deal?.coupon)) return false;
+    if(f.hideTalked&&mark.talked) return false;
+    return true;
   }
 
   // Decide the campaign shown for a product. Sources, in order of trust:
@@ -1308,7 +1354,7 @@
   // On/off switches for what Mila.Desk draws on Amazon (Configuración → Funciones en
   // Amazon, owner's request 2026-11-10). Saved in this browser as milaFeatures; a
   // missing or unknown value means on. Turning one off removes the panel, never data.
-  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis","toolbar","chatLinks","chatTranslate"];
+  const FEATURE_SWITCHES=["savedMessages","chatCollab","chatListMark","chatListStage","radarCards","radarDetail","viManage","viStorefront","viProduct","salesButton","confirmFullAnalysis","workNotice","sounds","toolbar","chatLinks","chatTranslate","viSearch","coverMaker"];
   // Links and ASINs in Creator Connections chat messages become clickable (owner's request
   // 2026-12-03): pieces of one text, {text} or {text, href}. Only http(s) links (www. gets
   // https://); an ASIN alone (B0 + 8 letters or digits) opens its Amazon product page. Final
@@ -1479,6 +1525,40 @@
   // creator can make without uploading again is a new title or cover (confirmed by the owner),
   // so that is the advice; generic advice on the title, cover or start was removed.
   // cover is accepted for older callers and not used.
+  // Dollar amounts («1,234.56 USD», as the admin shows them) in Dominican pesos at a rate (owner, 2026-12-12).
+  function usdToDop(text,rate){
+    const r=Number(rate);
+    if(!(r>0)) return [];
+    return [...String(text||"").matchAll(/(-?[\d,]+\.\d{2}) USD/g)].map(m=>({usd:m[0],
+      dop:"RD$ "+(Number(m[1].replace(/,/g,""))*r).toLocaleString("es-DO",{minimumFractionDigits:2,maximumFractionDigits:2})}));
+  }
+  // 🎯 Which videos to check (owner, 2026-12-16). videos: Amazon's order, newest first. mode: all, new, old
+  // (from the last one back; both up to count, 0 = no limit) or range (from–to, counted from 1). isDone
+  // leaves out the ones already checked: «Seguir donde me quedé».
+  function videoPick(videos,{mode="all",count=0,from=1,to=0}={},isDone=null){
+    let list=[...(videos||[])];
+    if(mode==="old") list.reverse();
+    if(mode==="range"){ const a=Math.max(1,Math.floor(Math.min(from,to))), b=Math.floor(Math.max(from,to)); list=list.slice(a-1,b); }
+    if(isDone) list=list.filter(v=>!isDone(v));
+    return (mode==="new"||mode==="old")&&count>0?list.slice(0,count):list;
+  }
+  const PICK_FRESH_MS=7*864e5;
+  function pickFresh(at,now=Date.now()){ return Number(at)>0&&now-at<PICK_FRESH_MS; }
+  // The daily campaign check: half for the newest products and half moving on through the rest, day by day.
+  function campaignWatchBlock(asins,max,next=0){
+    if(asins.length<=max) return {asins:[...asins],next:0};
+    const head=Math.floor(max/2), rest=asins.slice(head), at=next>0&&next<rest.length?Math.floor(next):0;
+    const part=rest.slice(at,at+max-head);
+    return {asins:[...asins.slice(0,head),...part],next:at+part.length<rest.length?at+part.length:0};
+  }
+  // Hospital «No revisar los sanos»: a healthy video whose every product was checked in the last 24 hours.
+  function hospitalSkip({asins, pl, color, at, now}){
+    return color==="green"&&Array.isArray(asins)&&asins.length>0&&!!pl&&asins.every(a=>pl[a]!=null)&&at>0&&now>=at&&now-at<24*3600e3;
+  }
+  // The first word Amazon doesn't allow in a title or cover (prices, offers, coupons…), or "".
+  // Covers are English only (owner, 2026-12-16): words and signs English does not have.
+  function spanishWord(text){ const m=String(text||"").replace(/[*\n]+/g," ").match(/\S*[ñ¿¡áíóú]\S*|(?<![\p{L}'])(?:el|las|una|que|qué|para|muy|esto|esta|este|cómo|así)(?![\p{L}'])/iu); return m?m[0].trim():""; }
+  function bannedCoverWord(text){ const m=String(text||"").match(HEALTH_BANNED); return m?m[0].trim():""; }
   function videoHealth({video={},placements={},cover=null,now=Date.now()}={}){
     const items=[]; let red=false, waiting=false;
     // fix:"edit" marks advice whose remedy is changing the title or cover (the Hospital shows the button).
@@ -1491,11 +1571,17 @@
     const FIX=testing?tr("Ya hiciste un cambio: espera el resultado antes de cambiar otra cosa."):tr("Cambia la portada o el título: es lo que puedes cambiar en Amazon sin volver a subir el video, y Amazon vuelve a mostrarlo si mejora.");
     if(change) add("Cambios",change.verdict==="better"?"bien":change.verdict==="same"||change.verdict==="worse"?"leve":"nota",change.text);
     if(video.changeHistory) add("Cambios","nota",video.changeHistory);
-    if(state&&state!=="LIVE"){
+    if(/^LIMITED/.test(state)){
+      // Limited visibility (owner, 2026-12-11): published, but Amazon barely shows it. Not «no publicado».
+      red=true;
+      add("Estado","grave",(state.includes("PRICE")?tr("Amazon le limitó la visibilidad porque el video menciona un precio: casi no lo muestra."):tr("Amazon le limitó la visibilidad: está publicado, pero casi no lo muestra."))+" "+tr("Cambia el título o la portada, o graba otro video para este producto."),"edit");
+    }else if(state&&state!=="LIVE"){
       red=true;
       const why=(video.rejection||[]).join(", ");
       add("Estado","grave",why?tr("Amazon no lo tiene publicado (estado: {state}). Motivo: {why}.",{state,why}):tr("Amazon no lo tiene publicado (estado: {state}).",{state}));
     }
+    // No sound (owner, 2026-12-11): only a note, the color does not change; she decides whether to keep it.
+    if(video.audio) add("Estado","nota",tr("Amazon le quitó el sonido a este video («{note}»). Míralo y decide si lo dejas o lo eliminas.",{note:String(video.audio).slice(0,160)}));
     if(video.improveReach) add("Estado","leve",tr("Amazon le puso la marca «Mejorar alcance».")+" "+FIX,testing?undefined:"edit");
     const title=String(video.title||"").trim(), banned=title.match(HEALTH_BANNED);
     if(banned) add("Título","leve",tr("El título dice «{word}»: Amazon no permite precios, ofertas, códigos ni promociones en el título; el video puede ser rechazado o quedar escondido.",{word:banned[0].trim()}),"edit");
@@ -1523,8 +1609,8 @@
         // Only «sale poco» asks for a change; «sale a ratos» is just shown (owner, 2026-12-06: no changes over one look).
         if(st&&st.level==="weak"&&worksElsewhere) add("Ubicación","nota",who+presenceText(st)+" "+OTHERS);
         else if(st&&st.level==="weak") add("Ubicación","leve",who+presenceText(st)+" "+(testing?FIX:tr("Un título o una portada mejores pueden ayudar a que salga más seguido.")),testing?undefined:"edit");
-        else if(st&&st.level==="intermittent") add("Ubicación","nota",who+presenceText(st));
-        const extra=(st&&(st.level==="strong"||st.level==="few")?" "+presenceText(st):"");
+        // «Sale a ratos» goes in the same line as where it shows: one «Ubicación» per product (owner, 2026-12-09).
+        const extra=(st&&["strong","few","intermittent"].includes(st.level)?" "+presenceText(st):"");
         add("Ubicación","bien",(p.topIndex&&p.carouselIndex?tr("{who}Se muestra en la galería de arriba y en el carrusel.",{who})
           :p.topIndex?tr("{who}Se muestra en la galería de arriba.",{who}):tr("{who}Se muestra en el carrusel de videos.",{who}))+extra);
       } else if(p.position==="NEITHER"){
@@ -1591,6 +1677,26 @@
   }
   function acceptedCampaignsForBrand(brand,ads){
     return (ads||[]).filter(ad=>ad?.campaignId && !PENDING_CAMPAIGN_STATUSES.has(ad.status) && sameBrand(brand,ad.brand));
+  }
+  // «Campañas aceptadas» in a brand's chat (owner 2026-12-15): her accepted campaigns with that brand,
+  // running first, then ended; plus the ones linked in Colaboraciones that Amazon no longer lists.
+  function chatCampaignRows(brand,ads,linked,now=Date.now()){
+    const links=new Map((linked||[]).map(c=>[campaignIdFromUrl(c?.url),c]).filter(([id,c])=>id&&/^https:\/\/affiliate-program\.amazon\.com\//.test(c.url)));
+    const same=new Set(acceptedCampaignsForBrand(brand,ads).map(ad=>String(ad.campaignId)));
+    const rows=uniqueBy((ads||[]).filter(ad=>ad&&(same.has(String(ad.campaignId))||links.has(String(ad.campaignId)))),ad=>String(ad.campaignId))
+      .map(ad=>({campaignId:String(ad.campaignId),name:String(ad.name||""),asin:ad.asins?.[0]||"",ratePercent:Number(ad.ratePercent)||0,
+        end:ad.end||null,state:campaignLifecycle(ad,now).ended?"ended":"active",url:acceptedCampaignUrl(ad)}));
+    const known=new Set(rows.map(r=>r.campaignId));
+    for(const [id,c] of links) if(!known.has(id)) rows.push({campaignId:id,name:String(c.name||""),asin:"",ratePercent:0,end:null,state:"linked",url:c.url});
+    const ORDER={active:0,ended:1,linked:2};
+    return rows.sort((a,b)=>(ORDER[a.state]-ORDER[b.state])||((b.end||0)-(a.end||0)));
+  }
+  // The same brand's campaigns she can still accept (not accepted, not full), higher % first.
+  function chatOpenCampaignRows(brand,raw,mine=new Set(),creatorId=""){
+    return campaignFilterRows(raw,mine).filter(c=>!c.joined&&!c.full&&sameBrand(brand,c.brand))
+      .map(c=>({campaignId:c.campaignId,name:c.name,asin:c.asin,ratePercent:c.ratePercent,end:c.end,state:"open",free:c.free,
+        url:acceptedCampaignUrl({campaignId:c.campaignId,adId:c.campaignId,creatorId})}))
+      .sort((a,b)=>b.ratePercent-a.ratePercent);
   }
   const campaignLabel=ad=>String(ad?.name||"").replace(/\s+/g," ").trim().slice(0,80)||"Campaña";
   // Adds the brand's accepted campaigns that are not linked yet and that the user
@@ -2083,8 +2189,11 @@
   // videos she hasn't been told about. prev = {seen:{id:firstSeenAt}, pending:[ids]} or null; open =
   // {id:{brand,name,ratePercent}}. The first check tells her about all of them (so she sees it work).
   // Only campaigns still open are kept, so the record never grows.
-  function campaignWatchMerge(prev,open,now=Date.now()){
+  // partial: only some products were checked, so campaigns not found now may still be open on the others;
+  // they are remembered 120 days (a whole round takes less) and not announced again.
+  function campaignWatchMerge(prev,open,now=Date.now(),partial=false){
     const seen={}, ids=Object.keys(open||{}), before=prev?.seen||{}, waiting=new Set(prev?.pending||[]);
+    if(partial) for(const [id,at] of Object.entries(before)) if(now-at<120*864e5) seen[id]=at;
     for(const id of ids) seen[id]=before[id]||now;
     const pending=ids.filter(id=>!prev||!before[id]||waiting.has(id));
     return {seen,pending,fresh:ids.filter(id=>!before[id]).length,checkedAt:now};
@@ -2212,7 +2321,7 @@
   // ☁️ Copy in Supabase (user_backups, 25.50.0) of what lived only in this browser. Records
   // that only grow (sends, sales days, products) are always joined, so no browser loses one;
   // lists the creator edits (📌, saved messages, templates) are joined the first time only.
-  const BACKUP_DOCS=Object.freeze(["outreach","follow","saved_messages","templates","sales_days","sales_cc","sales_products","blocked","time_saved","video_sent","video_changes","video_presence"]);
+  const BACKUP_DOCS=Object.freeze(["outreach","follow","saved_messages","templates","sales_days","sales_cc","sales_products","blocked","time_saved","video_sent","video_changes","video_presence","cover_designs"]);
   const BACKUP_ALWAYS_MERGE=Object.freeze(["outreach","sales_days","sales_cc","sales_products","time_saved","video_sent","video_changes","video_presence"]);
   const BACKUP_MAX_BYTES=1900000;
   const isPlainObject=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -2226,6 +2335,12 @@
     return Object.fromEntries(keys.sort((x,y)=>stamp(map[y])-stamp(map[x])).slice(0,limit).map(k=>[k,map[k]]));
   }
   // The joined copy of one kind of data; the local copy wins a tie.
+  // Same content whatever the order of the keys: Supabase (jsonb) gives them back in its own order, so a
+  // plain text comparison sent every copy again after each read (2026-12-16: 6 of every 10 uploads).
+  function sameData(a,b){
+    const sorted=(_,v)=>isPlainObject(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v;
+    return JSON.stringify(a??null,sorted)===JSON.stringify(b??null,sorted);
+  }
   function mergeBackupDoc(doc,local,cloud){
     const empty=v=>v==null||v===""||(Array.isArray(v)?!v.length:isPlainObject(v)&&!Object.keys(v).length);
     if(empty(cloud)) return local;
@@ -2239,6 +2354,8 @@
     }
     if(doc==="sales_products"){ const seen=v=>Number(v?.seenAt)||0; return {...cloud,...local,products:keepNewest(newerPerKey(local?.products,cloud?.products,seen),SALES_PRODUCTS_MAX,seen)}; }
     if(doc==="blocked") return keepNewest(newerPerKey(local,cloud,at),BLOCKED_LIMIT,at);
+    // «Mis diseños» of Crear portada: both lists joined (same saved moment = same design), newest first, 60 at most.
+    if(doc==="cover_designs"){ const seen=new Set(); return [...(Array.isArray(local)?local:[]),...(Array.isArray(cloud)?cloud:[])].filter(d=>d&&!seen.has(at(d))&&seen.add(at(d))).sort((a,b)=>at(b)-at(a)).slice(0,60); }
     // Each computer keeps its own counts (summed when shown): the newest copy of each one wins.
     if(doc==="time_saved") return {devices:newerPerKey(timeSavedDevices(local),timeSavedDevices(cloud),at)};
     if(doc==="video_sent") return keepNewest(newerPerKey(local,cloud,at),500,at);
@@ -2287,8 +2404,8 @@
     return "sin_pagar";
   }
   // Raffle from more than 25 paying students (owner, 2026-11-30; it was 5).
-  const MENTOR_MONTHS=6, MENTOR_RAFFLE_MIN=26;
-  // A mentor gets 1 year of free Premium from the alliance start if the alliance reaches 6 months;
+  const ALLIANCE_MONTHS=3, MENTOR_RAFFLE_MIN=26; // 3 months for everyone (owner, 2026-12-16; mentors had 6)
+  // A mentor gets 1 year of free Premium from the day she joined (partners on «No paga Premium»);
   // if it ends earlier, Premium ends with it (owner, 2026-11-30; no day-90 / 3-students rule).
   function mentorFreeYearEnd(startedAt){
     const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startedAt||"")); if(!m) return null;
@@ -2296,14 +2413,14 @@
     if(d.getUTCDate()!==+m[3]) d.setUTCDate(0); // 29 Feb → 28 Feb
     return d.toISOString().slice(0,10);
   }
-  // Counts and reminders for one partner. The alliance (6 months a mentor, 3 an influencer) starts
+  // Counts and reminders for one partner. The alliance (ALLIANCE_MONTHS) starts
   // on the first paid charge of one of her students (owner, 2026-11-24), given as firstPaidAt; a
   // mentor's free Premium year still counts from started_at (the date she joined). Every month
   // of the alliance with 26+ paying, a mentor gets 1 raffle of 1 free month; influencers have no
   // free-year or raffle rules (2026-11-21).
   // «Regalo de Mila.Desk» (kind "mila", 2026-11-24) is the owner's own group: counts only, no alliance rules.
-  function mentorSummary({codes=[],students=[],mentor=null,now=Date.now(),kind="mentora",firstPaidAt=null}={}){
-    const influencer=kind==="influencer", months=influencer?3:MENTOR_MONTHS;
+  function mentorSummary({codes=[],students=[],mentor=null,now=Date.now(),kind="mentora",firstPaidAt=null,freeYear=true}={}){
+    const influencer=kind==="influencer", months=ALLIANCE_MONTHS;
     if(kind==="mila"){ mentor=null; firstPaidAt=null; }
     const count={gratis:0,pagando:0,pago_fallido:0,cancelo:0,sin_pagar:0,sin_tarjeta:0,otro_acceso:0};
     for(const s of students||[]) count[mentorStudentState(s,now)]++;
@@ -2318,7 +2435,7 @@
       if(left<=0) alerts.push({kind:"warn",text:`La alianza de ${months} meses ya terminó: renuévala o márcala como terminada.`});
       else if(left<=30) alerts.push({kind:"warn",text:`La alianza termina en ${left} días.`});
     } else if(kind!=="mila") alerts.push({kind:"info",text:`La alianza de ${months} meses empieza con la primera suscripción pagada de ${influencer?"alguien de su público":"uno de sus alumnos"}.`});
-    if(kind==="mentora"){
+    if(kind==="mentora"&&freeYear){ // not for a partner who pays her Premium
       const yearEnd=mentorFreeYearEnd(mentor?.started_at);
       alerts.push({kind:"info",text:yearEnd?`Su año de Premium gratis va hasta el ${yearEnd.split("-").reverse().join("/")}.`:"Pon la fecha de inicio para ver hasta cuándo va su año de Premium gratis."});
     }
@@ -2335,29 +2452,25 @@
     return {count,codes:(codes||[]).length,used,free:(codes||[]).filter(c=>c?.active&&Number(c?.uses)<Number(c?.max_uses)).length,endsAt,alerts};
   }
   // Mentor commission (proposal, 2026-11): on the owner's net (Paddle "earnings": after tax and
-  // Paddle's fee), minus refunds. A charge counts 30 days after it was paid; the rate depends on
-  // how many students paid that month; under 25 USD owed it carries over to the next month.
+  // Paddle's fee), minus refunds. A charge counts 30 days after it was paid;
+  // under 50 USD owed it carries over to the next month.
   // 2026-11-21 (owner's decisions): an annual charge gives a mentor a fixed 25 USD every year
-  // and does not count toward the rate; an influencer gets a fixed 5 USD once per person, on
+  // (no percentage); an influencer gets a fixed 5 USD once per person, on
   // that person's first charge («Propuesta … Influencers»).
-  const COMMISSION_HOLD_DAYS=30, COMMISSION_MIN_CENTS=2500;
-  const COMMISSION_TIERS=[[100,0.40],[51,0.35],[26,0.30],[1,0.25]];
-  function commissionRate(students){ for(const [min,rate] of COMMISSION_TIERS) if(students>=min) return rate; return 0; }
+  const COMMISSION_HOLD_DAYS=30, COMMISSION_MIN_CENTS=5000; // 50 USD since 2026-12-11 (owner): sending less costs too much
+  // Every mentor earns a flat 25 % since 2026-12-11 (owner); before, Ysmalia and Mayde had 25–40 % tiers.
+  const COMMISSION_RATE=0.25;
   // Fixed commissions by type. Influencer: 5 USD for a monthly first charge, 15 USD for an annual one (owner, 2026-11-21).
   const FIXED_COMMISSION_CENTS={anual:2500,primero:500,primero_anual:1500};
+  // Tax half and half (owner, 2026-12-17): on charges from this date the buyer's tax is shared equally
+  // with the partner: monthly = 25 % of (net - tax), fixed = fixed - tax/2. Earlier charges stay as they were.
+  const TAX_SHARE_FROM=Date.parse("2027-01-01T00:00:00Z");
   // shortcut: annual is told by the amount (180/150 USD vs 20 USD a month); store the billing interval if prices change a lot.
   const ANNUAL_MIN_TOTAL_CENTS=6000;
   const isAnnualCharge=p=>(Number(p?.total_cents)||0)>=ANNUAL_MIN_TOTAL_CENTS;
   // 💰 Ganancias (owner, 2026-11-24): totals, months, where the money comes from and subscriptions.
   // payments: billing_payments rows with source (partner group or null); refunds carry positive
   // amounts. partners: [{name,kind}]; commissions: {earnedCents,paidCents,owedCents} already summed.
-  // Dollar amounts («1,234.56 USD», as the admin shows them) in Dominican pesos at a rate (owner, 2026-12-12).
-  function usdToDop(text,rate){
-    const r=Number(rate);
-    if(!(r>0)) return [];
-    return [...String(text||"").matchAll(/(-?[\d,]+\.\d{2}) USD/g)].map(m=>({usd:m[0],
-      dop:"RD$ "+(Number(m[1].replace(/,/g,""))*r).toLocaleString("es-DO",{minimumFractionDigits:2,maximumFractionDigits:2})}));
-  }
   function earningsSummary({payments=[],subscriptions=[],partners=[],commissions=null,grants=[],now=Date.now()}={}){
     const paid=p=>p?.kind==="charge"&&["completed","paid"].includes(p.status);
     const refund=p=>p?.kind==="refund"&&p.status==="approved";
@@ -2470,10 +2583,14 @@
       const plan=st==="active"?"pagando":["on_trial","trialing"].includes(st)?"prueba":st==="past_due"?"fallido"
         :!active?"gratis":r.source==="licencia"?"pagando":r.source==="admin"?"regalo":"codigo";
       const premium=plan!=="gratis";
-      rows.push({user_id:id,username:r.username||o?.username||"",plan,premium,at:seenAt,version:o?.version||"",
+      // until: renewal, end of trial or of the grace days (subscription), or end of the gift/code (owner 2026-12-14).
+      const untilRaw=["pagando","prueba","fallido"].includes(plan)&&sub.get(id)?.access_until?sub.get(id).access_until:r.expires_at;
+      const untilMs=Date.parse(untilRaw||""), until=Number.isFinite(untilMs)?untilMs:null;
+      rows.push({user_id:id,username:r.username||o?.username||"",plan,premium,until,at:seenAt,version:o?.version||"",
         online:seenAt!==null&&now-seenAt<=PRESENCE_ONLINE_MIN*60000,
         visitsToday:Number(o?.visits_today)||0,visitsWeek:Number(o?.visits_week)||0,visitsTotal:Number(o?.visits_total)||0,
         mentor:mentors?.get?.(id)||"",handle:links?.get?.(id)?.handle||"",createdAt:r.created_at||null,
+        isNew:now-Date.parse(r.created_at||"")<8*864e5, // 7 days or less since she signed up (owner 2026-12-15)
         idle:premium&&(seenAt===null||now-seenAt>PRESENCE_IDLE_DAYS*864e5),never:seenAt===null});
     }
     return rows.sort((a,b)=>(b.online-a.online)||((b.at??-1)-(a.at??-1))||String(a.username).localeCompare(String(b.username)));
@@ -2577,20 +2694,12 @@
     }
     return first===null?null:new Date(first).toISOString().slice(0,10);
   }
-  // Owner, 2026-11-28: only Ysmalia and Mayde keep the 25–40 % tiers, for 6 months from their first paid
-  // charge; then, and for every other mentor, a flat 25 % (annual stays 25 USD fixed). Leidy Sanchez moved
-  // to the flat 25 % on 2026-12-09 (owner), before anyone joined with her codes.
-  // shortcut: matched by name; store a per-mentor plan in the mentors table if more exceptions appear.
-  const TIERED_MENTORS=["ysmalia","mayde"], FLAT_COMMISSION_RATE=0.25;
-  // Time (ms) until which a mentor earns by tiers; 0 = never; Infinity = her 6 months haven't started.
-  function tieredUntil(name,payments){
-    if(!TIERED_MENTORS.includes(String(name||"").trim().toLowerCase())) return 0;
-    const first=firstPaidCharge(payments); if(!first) return Infinity;
-    const d=new Date(first+"T00:00:00Z"); d.setUTCMonth(d.getUTCMonth()+6); return d.getTime();
-  }
-  function mentorCommissions({payments=[],payouts=[],now=Date.now(),kind="mentora",name=""}={}){
-    const influencer=kind==="influencer", until=tieredUntil(name,payments);
+  // from (mentors.commission_from): charges before it earn nothing; null = commissions on pause (owner, 2026-12-11).
+  function mentorCommissions({payments=[],payouts=[],now=Date.now(),kind="mentora",from}={}){
+    const influencer=kind==="influencer";
     if(kind==="mila") payments=[]; // the owner's own group earns no commission
+    if(from===null) payments=[];
+    else if(from!==undefined) payments=(payments||[]).filter(p=>p?.kind!=="charge"||Date.parse(p.occurred_at||"")>=Date.parse(from));
     const refunded=new Map();
     for(const p of payments||[]) if(p?.kind==="refund"&&p.status==="approved"&&p.transaction_id)
       refunded.set(p.transaction_id,(refunded.get(p.transaction_id)||0)+Math.max(0,Number(p.net_cents)||0));
@@ -2606,51 +2715,32 @@
       const net=Math.max(0,(Number(p.net_cents)||0)-(refunded.get(p.external_id)||0));
       const annual=isAnnualCharge(p);
       const type=influencer?(annual?"primero_anual":"primero"):annual?"anual":"mensual";
+      // Her share of the tax (a part refund refunds its part of the tax too).
+      const tax=at<TAX_SHARE_FROM||!net?0:Math.round(Math.max(0,Number(p.tax_cents)||0)*net/Math.max(net,Number(p.net_cents)||0));
+      const cut=type==="mensual"?Math.round((net-tax)*COMMISSION_RATE):Math.max(0,FIXED_COMMISSION_CENTS[type]-Math.round(tax/2));
       if(now<at+COMMISSION_HOLD_DAYS*864e5){
         pendingCents+=net; pendingCount++;
         pending.push({user_id:p.user_id||null,type,occurred_at:p.occurred_at,releaseAt:new Date(at+COMMISSION_HOLD_DAYS*864e5).toISOString(),netCents:net,
-          estimateCents:!net?0:type==="mensual"?Math.round(net*COMMISSION_TIERS[COMMISSION_TIERS.length-1][1]):FIXED_COMMISSION_CENTS[type]});
+          estimateCents:!net?0:cut});
         continue;
       }
       if(!net) continue;
       const key=new Date(at).toISOString().slice(0,7);
-      const m=months.get(key)||{month:key,netCents:0,students:new Set(),fixedCents:0,fixedCount:0,items:[]};
-      if(type==="mensual"){ m.netCents+=net; if(p.user_id) m.students.add(p.user_id); }
-      else { m.fixedCents+=FIXED_COMMISSION_CENTS[type]; m.fixedCount++; }
-      m.items.push({user_id:p.user_id||null,type,occurred_at:p.occurred_at,netCents:net,tiered:at<until});
+      const m=months.get(key)||{month:key,netCents:0,taxCents:0,students:new Set(),fixedCents:0,fixedCount:0,items:[]};
+      if(type==="mensual"){ m.netCents+=net; m.taxCents+=tax; if(p.user_id) m.students.add(p.user_id); }
+      else { m.fixedCents+=cut; m.fixedCount++; }
+      m.items.push({user_id:p.user_id||null,type,occurred_at:p.occurred_at,netCents:net,taxCents:tax,commissionCents:cut});
       months.set(key,m);
     }
     const list=[...months.values()].sort((a,b)=>a.month.localeCompare(b.month)).map(m=>{
-      const tierRate=m.students.size?commissionRate(m.students.size):0;
-      const rateOf=i=>i.tiered?tierRate:FLAT_COMMISSION_RATE;
-      const monthly=m.items.filter(i=>i.type==="mensual");
-      // The month that crosses the end of the 6 months mixes both; it shows the higher rate.
-      const rate=monthly.length?Math.max(...monthly.map(rateOf)):0;
-      const tieredNet=monthly.filter(i=>i.tiered).reduce((t,i)=>t+i.netCents,0);
-      const percentCents=Math.round(tieredNet*tierRate)+Math.round((m.netCents-tieredNet)*FLAT_COMMISSION_RATE);
-      return {month:m.month,students:m.students.size,netCents:m.netCents,rate,fixedCount:m.fixedCount,fixedCents:m.fixedCents,
-        commissionCents:percentCents+m.fixedCents,items:m.items.map(i=>({...i,commissionCents:i.type==="mensual"?Math.round(i.netCents*rateOf(i)):FIXED_COMMISSION_CENTS[i.type]}))};
+      return {month:m.month,students:m.students.size,netCents:m.netCents,rate:m.students.size?COMMISSION_RATE:0,fixedCount:m.fixedCount,fixedCents:m.fixedCents,
+        taxCents:m.taxCents,commissionCents:Math.round((m.netCents-m.taxCents)*COMMISSION_RATE)+m.fixedCents,items:m.items};
     });
     const earnedCents=list.reduce((t,m)=>t+m.commissionCents,0);
     const paidCents=(payouts||[]).reduce((t,p)=>t+Math.max(0,Number(p?.amount_cents)||0),0);
     const owedCents=earnedCents-paidCents;
     const pendingEstimateCents=pending.reduce((t,p)=>t+p.estimateCents,0);
     return {months:list,pending,pendingCents,pendingCount,pendingEstimateCents,earnedCents,paidCents,owedCents,canPay:owedCents>=COMMISSION_MIN_CENTS};
-  }
-  // Mentor panel (owner's request 2026-11-22): the rate she earns this month so far, from how many
-  // different students paid a monthly charge this calendar month (refunded charges don't count),
-  // and how many more she needs for the next tier.
-  function mentorRateNow({payments=[],now=Date.now(),name=""}={}){
-    const month=new Date(now).toISOString().slice(0,7), refunded=new Set(), until=tieredUntil(name,payments);
-    for(const p of payments||[]) if(p?.kind==="refund"&&p.status==="approved"&&p.transaction_id) refunded.add(p.transaction_id);
-    const who=new Set();
-    for(const p of payments||[]) if(p?.kind==="charge"&&["completed","paid"].includes(p.status)&&!isAnnualCharge(p)
-      &&!refunded.has(p.external_id)&&String(p.occurred_at||"").slice(0,7)===month&&p.user_id) who.add(p.user_id);
-    const students=who.size;
-    if(now>=until) return {month,students,rate:FLAT_COMMISSION_RATE,flat:true,next:null,tieredUntil:null};
-    const rate=commissionRate(students), up=COMMISSION_TIERS.slice().reverse().find(([min])=>min>students);
-    return {month,students,rate,flat:false,next:up?{students:up[0],missing:up[0]-students,rate:up[1]}:null,
-      tieredUntil:Number.isFinite(until)?new Date(until).toISOString().slice(0,10):null};
   }
   // Days left of a student's free time (beta code or the 14-day trial); null when not known.
   function freeDaysLeft(row,now=Date.now()){
@@ -2691,7 +2781,7 @@
   function normalizeAccess(raw){
     const plan=Object.prototype.hasOwnProperty.call(ACCESS_PLAN_LABELS,raw?.plan)?raw.plan:null;
     const expiresAt=raw?.expires_at&&!isNaN(Date.parse(raw.expires_at))?new Date(raw.expires_at).toISOString():null;
-    return {active:!!plan&&raw?.active===true,plan,source:raw?.source?String(raw.source):null,expiresAt};
+    return {active:!!plan&&raw?.active===true,plan,source:raw?.source?String(raw.source):null,expiresAt,noTrial:raw?.no_trial===true};
   }
   function describeAccess(access, now=Date.now()){
     const a=normalizeAccess({...access,expires_at:access?.expiresAt??access?.expires_at});
@@ -2718,7 +2808,8 @@
   function trialOffer(access,signedIn){
     if(!signedIn) return true;
     const a=access||{};
-    return !a.active&&!a.plan;
+    // no_trial (my_access): a gift, free code or subscription before, even if removed (owner 2026-12-14).
+    return !a.active&&!a.plan&&!a.noTrial;
   }
   function accessPlanLabel(access,{trial=false}={}){
     const a=normalizeAccess({...access,expires_at:access?.expiresAt??access?.expires_at});
@@ -2900,6 +2991,158 @@
   // each product's sales for low volumes, so only the product and its clicks are kept.
   // «¿Qué se vendió?» is turned off for now (owner's request 2026-11-22: still too many wrong
   // guesses). Set to true to bring back the reports button, its setting and the page.
+  // 💵 Mis ganancias (owner's request 2026-12-10): what Amazon's own reports give, per day and store
+  // (Asociados and On-site, the «onamz…» store) plus Creator Connections per month (its days come as 0;
+  // only the month total is real, seen 2026-12-10). Which product sold is not given for few sales.
+  const EARN_DAY=864e5;
+  const earnDay=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+  const earnMs=day=>{ const [y,m,d]=String(day).split("-").map(Number); return new Date(y,(m||1)-1,d||1).getTime(); };
+  const earnNum=v=>{ const n=Number(String(v??"").replace(/[^0-9.-]/g,"")); return Number.isFinite(n)?Math.round(n*100)/100:0; };
+  // [from,to] in pieces of at most `size` days (one report request each).
+  function earningsChunks(from,to,size=90){
+    const out=[]; let a=earnMs(from); const end=earnMs(to);
+    while(a<=end&&out.length<60){ const b=Math.min(end,a+(size-1)*EARN_DAY); out.push([earnDay(a),earnDay(b)]); a=b+EARN_DAY; }
+    return out;
+  }
+  // Calendar months touching [from,to] → [["2026-11","2026-11-01","2026-11-30"], …].
+  function earningsMonths(from,to){
+    const out=[]; let [y,m]=String(from).split("-").map(Number); const [ty,tm]=String(to).split("-").map(Number);
+    while((y<ty||(y===ty&&m<=tm))&&out.length<60){
+      const last=new Date(y,m,0).getDate(), mm=String(m).padStart(2,"0");
+      out.push([`${y}-${mm}`,`${y}-${mm}-01`,`${y}-${mm}-${String(last).padStart(2,"0")}`]);
+      if(++m>12){ m=1; y++; }
+    }
+    return out;
+  }
+  // One day of the commission report → {e: net earnings (shipped minus returned), c: clicks, i: items, r: returned}.
+  function earningsDayRow(rec){
+    const e=rec?.total_earnings_with_hva??rec?.total_earnings;
+    return {e:earnNum(e),c:earnNum(rec?.clicks),i:earnNum(rec?.shipped_items),r:earnNum(rec?.returned_items)};
+  }
+  // New pull joined with what was saved: newer days and months win; products are the newest list.
+  function earningsMerge(saved,pulled,now=Date.now()){
+    const old=isPlainObject(saved)?saved:{}, add=isPlainObject(pulled)?pulled:{};
+    const stores={};
+    for(const name of new Set([...Object.keys(old.stores||{}),...Object.keys(add.stores||{})]))
+      stores[name]={onsite:/^onamz/i.test(name),days:{...(old.stores?.[name]?.days||{}),...(add.stores?.[name]?.days||{})}};
+    const from=[old.from,add.from].filter(Boolean).sort()[0]||"";
+    // Creator Connections by day (since 2026-12-10); a pull by day drops the old month totals so nothing counts twice.
+    const dayKeys=o=>Object.keys(o||{}).some(k=>k.length===10);
+    const oldCc=dayKeys(add.cc)?Object.fromEntries(Object.entries(old.cc||{}).filter(([k])=>k.length===10)):(old.cc||{});
+    // Bounties (owner 2026-12-11) per store and day, apart from the commissions.
+    const bounty={};
+    for(const name of new Set([...Object.keys(old.bounty||{}),...Object.keys(add.bounty||{})])) bounty[name]={...(old.bounty?.[name]||{}),...(add.bounty?.[name]||{})};
+    const hasBounty=!!(old.bounty||add.bounty);
+    return {at:now,from,...(hasBounty?{bounty,bountyOk:!!(add.bountyOk||old.bountyOk)}:{}),stores,cc:{...oldCc,...(add.cc||{})},
+      blocked:Array.isArray(add.blocked)?add.blocked:(old.blocked||[]),
+      products:Array.isArray(add.products)&&add.products.length?add.products:(old.products||[])};
+  }
+  const EARNING_PERIODS=["today","yesterday","d7","month","m3","year","all"];
+  // A filter → {from,to} and the same length just before it (to compare).
+  function earningsPeriod(key,now=Date.now(),data={}){
+    const today=earnDay(now), t0=earnMs(today), d=new Date(t0);
+    const back=n=>earnDay(t0-n*EARN_DAY);
+    let from=today, to=today;
+    // One month («2026-11»), compared with the whole month before it; the current one is «month».
+    if(/^\d{4}-\d{2}$/.test(key)&&key!==today.slice(0,7)){
+      const [y,m]=key.split("-").map(Number), at=(...a)=>earnDay(new Date(...a).getTime());
+      from=at(y,m-1,1); to=at(y,m,0);
+      return {key,from,to,len:Math.round((earnMs(to)-earnMs(from))/EARN_DAY)+1,prevFrom:at(y,m-2,1),prevTo:at(y,m-1,0)};
+    }
+    if(/^\d{4}-\d{2}$/.test(key)) key="month";
+    if(key==="yesterday"){ from=to=back(1); }
+    else if(key==="d7") from=back(6);
+    else if(key==="month") from=earnDay(new Date(d.getFullYear(),d.getMonth(),1).getTime());
+    else if(key==="m3") from=back(89);
+    else if(key==="year") from=`${d.getFullYear()}-01-01`;
+    else if(key==="all") from=data.from||back(364);
+    const len=Math.round((earnMs(to)-earnMs(from))/EARN_DAY)+1;
+    return {key,from,to,len,prevFrom:earnDay(earnMs(from)-len*EARN_DAY),prevTo:earnDay(earnMs(from)-EARN_DAY)};
+  }
+  function earningsSum(data,from,to){
+    let assoc=0,onsite=0,clicks=0,items=0,returned=0;
+    for(const st of Object.values(data?.stores||{})) for(const [day,v] of Object.entries(st.days||{})){
+      if(day<from||day>to) continue;
+      if(st.onsite) onsite+=Number(v.e)||0; else assoc+=Number(v.e)||0;
+      clicks+=Number(v.c)||0; items+=Number(v.i)||0; returned+=Number(v.r)||0;
+    }
+    return {assoc,onsite,clicks,items,returned};
+  }
+  // What the page shows for one filter. Creator Connections only counts for periods of a month or more
+  // (whole months touching it), since Amazon gives it per month.
+  function earningsView(data,period){
+    const r2=n=>Math.round(n*100)/100;
+    const cur=earningsSum(data,period.from,period.to), prev=earningsSum(data,period.prevFrom,period.prevTo);
+    const byDay=Object.keys(data?.cc||{}).some(k=>k.length===10);
+    const ccFor=(f,t)=>Object.entries(data?.cc||{}).filter(([k])=>k.length===10?k>=f&&k<=t:k>=f.slice(0,7)&&k<=t.slice(0,7)).reduce((a,[,v])=>a+(Number(v)||0),0);
+    const withCc=byDay||period.len>=28||period.key==="month";
+    // No Asociados store read (Amazon only lets the store chosen in Informes be read): «—», not 0.
+    const hasAssoc=Object.values(data?.stores||{}).some(st=>!st.onsite);
+    const cc=withCc?ccFor(period.from,period.to):null, prevCc=withCc?ccFor(period.prevFrom,period.prevTo):0;
+    const bountyDays=Object.values(data?.bounty||{}).flatMap(days=>Object.entries(days||{}));
+    const bountyFor=(f,t)=>bountyDays.reduce((a,[k,v])=>k>=f&&k<=t?a+(Number(v)||0):a,0);
+    const bounty=data?.bounty?bountyFor(period.from,period.to):null;
+    const total=cur.assoc+cur.onsite+(cc||0)+(bounty||0), prevTotal=prev.assoc+prev.onsite+prevCc+bountyFor(period.prevFrom,period.prevTo);
+    // Each bar carries where its money came from (owner 2026-12-11); null = Amazon has not said, not 0.
+    const byMonth=period.len>62, series=new Map(), bar=()=>({assoc:hasAssoc?0:null,onsite:0,cc:byDay||byMonth?0:null,bounty:data?.bounty?0:null,clicks:0,items:0,returned:0});
+    if(byMonth) for(const [m] of earningsMonths(period.from,period.to)) series.set(m,bar());
+    else for(let t=earnMs(period.from);t<=earnMs(period.to);t+=EARN_DAY) series.set(earnDay(t),bar());
+    for(const st of Object.values(data?.stores||{})) for(const [day,v] of Object.entries(st.days||{})){
+      if(day<period.from||day>period.to) continue;
+      const b=series.get(byMonth?day.slice(0,7):day); if(!b) continue;
+      b[st.onsite?"onsite":"assoc"]+=Number(v.e)||0; b.clicks+=Number(v.c)||0; b.items+=Number(v.i)||0; b.returned+=Number(v.r)||0;
+    }
+    if(withCc) for(const [k,v] of Object.entries(data?.cc||{})){ if(k.length===10&&(k<period.from||k>period.to)) continue; const b=series.get(byMonth?k.slice(0,7):k); if(b&&b.cc!=null) b.cc+=Number(v)||0; }
+    for(const [k,v] of bountyDays){ const b=k>=period.from&&k<=period.to&&series.get(byMonth?k.slice(0,7):k); if(b) b.bounty+=Number(v)||0; }
+    return {assoc:hasAssoc?r2(cur.assoc):null,onsite:r2(cur.onsite),cc:cc==null?null:r2(cc),bounty:bounty==null?null:r2(bounty),total:r2(total),prevTotal:r2(prevTotal),
+      change:prevTotal>0?Math.round((total-prevTotal)/prevTotal*100):null,clicks:cur.clicks,items:cur.items,returned:cur.returned,
+      byMonth,series:[...series].map(([label,b])=>({...b,label,value:r2(b.assoc+b.onsite+b.cc+b.bounty)}))};
+  }
+  // «Detalle por producto» (owner 2026-12-11): its four periods.
+  const EARN_DETAIL_PERIODS=["month","lastMonth","year","lastYear"];
+  function earningsDetailPeriod(key,now=Date.now()){
+    const d=new Date(now), y=d.getFullYear(), m=d.getMonth(), at=(...a)=>earnDay(new Date(...a).getTime());
+    return key==="lastMonth"?{key,from:at(y,m-1,1),to:at(y,m,0)}:key==="lastYear"?{key,from:at(y-1,0,1),to:at(y-1,11,31)}
+      :key==="year"?{key,from:at(y,0,1),to:earnDay(now)}:{key:"month",from:at(y,m,1),to:earnDay(now)};
+  }
+  // What Amazon answered for one period → what each product and each campaign earned. tables: the overview report
+  // of each store; cc: Creator Connections by product and by campaign; clicks: pay per click by product.
+  // "-" (Amazon hides small sales) is null and marks the product as hidden: never counted as a real 0.
+  function earningsDetail({tables=[],cc={},clicks=[]}={}){
+    const r2=n=>Math.round(n*100)/100, val=v=>v==null||/^\s*-?\s*$/.test(String(v))?null:earnNum(v);
+    const products=new Map(), at=(asin,title)=>{
+      const k=String(asin||"").trim().toUpperCase(); if(!/^[A-Z0-9]{10}$/.test(k)) return null;
+      if(!products.has(k)) products.set(k,{asin:k,title:"",assoc:0,onsite:0,cc:0,ppc:0,clicks:0,units:0,ccUnits:0,returned:0,hidden:false});
+      const p=products.get(k); if(!p.title&&title) p.title=String(title).slice(0,160); return p;
+    };
+    for(const t of tables) for(const r of t.rows||[]){
+      const p=at(r.asin,r.title); if(!p) continue;
+      const e=val(r.earn), u=val(r.units);
+      p[/^onamz/i.test(t.store)?"onsite":"assoc"]+=e||0; p.clicks+=val(r.clicks)||0; p.units+=u||0; p.returned+=val(r.returned)||0;
+      if(e==null||u==null) p.hidden=true;
+    }
+    const named=new Map(), camps=new Map();
+    for(const r of cc.products||[]){
+      const p=at(r.asin,r.title); if(!p) continue;
+      const e=val(r.earn); p.cc+=e||0; p.ccUnits+=val(r.units)||0; if(e==null) p.hidden=true;
+      if(r.campaign){ const n=named.get(r.campaign)||{sum:0,asins:new Set()}; n.sum+=e||0; n.asins.add(p.asin); named.set(r.campaign,n); }
+    }
+    for(const r of cc.campaigns||[]){
+      if(!r.campaign) continue;
+      const c=camps.get(r.campaign)||{id:r.campaign,name:"",earned:0,clicks:0,units:0}, e=val(r.earn)||0;
+      c.name=c.name||String(r.name||"").slice(0,160); c.earned+=e; c.clicks+=val(r.clicks)||0; c.units+=val(r.units)||0; camps.set(r.campaign,c);
+    }
+    // A campaign with only one product: all its money is that product's, even what Amazon hides on the product.
+    for(const c of camps.values()){
+      const n=named.get(c.id); if(!n||n.asins.size!==1) continue;
+      const left=c.earned-n.sum; if(left>0.004) products.get([...n.asins][0]).cc+=left;
+    }
+    for(const r of clicks){ const p=at(r.asin,r.title); if(p) p.ppc+=val(r.earn)||0; }
+    const list=[...products.values()].map(({ccUnits,...p})=>({...p,units:Math.max(p.units,ccUnits),assoc:r2(p.assoc),onsite:r2(p.onsite),cc:r2(p.cc),ppc:r2(p.ppc),total:r2(p.assoc+p.onsite+p.cc+p.ppc)}))
+      .sort((a,b)=>b.total-a.total||b.units-a.units||b.clicks-a.clicks).slice(0,2000);
+    return {products:list,campaigns:[...camps.values()].map(c=>({...c,earned:r2(c.earned)})).filter(c=>c.earned||c.units||c.clicks).sort((a,b)=>b.earned-a.earned).slice(0,500),
+      total:r2([...products.values()].reduce((a,p)=>a+p.assoc+p.onsite+p.cc+p.ppc,0))};
+  }
   const SALES_PANEL_ENABLED=false;
   function parseLinkedProductRow(cells,href){
     const m=String(href||"").match(/\/(?:gp\/product|dp)\/([A-Z0-9]{10})(?:[/?#]|$)/);
@@ -3044,7 +3287,7 @@
       .map(c=>{ const s=watchLevel(c.row,now); return {...c,...s,watch:c.gone?"gone":s.watch}; })
       .sort((a,b)=>WATCH_ORDER[a.watch]-WATCH_ORDER[b.watch]||(a.end||Infinity)-(b.end||Infinity));
     return {noContent,availableProducts,campaignsChecked:!!videos&&Object.keys(openByAsin||{}).length>0,collaborations:pending,watched:followed,
-      count:noContent.length+(availableProducts?1:0)+pending.length+followed.filter(c=>c.watch==="red"||c.watch==="yellow").length};
+      count:noContent.length+pending.length+followed.filter(c=>c.watch==="red"||c.watch==="yellow").length};
   }
 
   // Pendientes as plain text to send to the phone (beta testers' request, 2026-11-16): only
@@ -3177,11 +3420,16 @@
   // 💊 Recuperación (owner's request 2026-12-06): where a video stands after her title or cover change.
   // testing: its 7 days (or still too few looks) · healed: shows better now · failed: did not help.
   // A month after the verdict it goes back to the plain list.
+  // A week after the test week ends: 14 days after Amazon approved the change.
+  function hospitalLeavesAt(change){ return Number(change?.until)+7*864e5; }
   function hospitalRecovery(change,color,now=Date.now()){
     if(!change||typeof change!=="object") return null;
     if(change.phase==="testing"||change.verdict==="unknown") return "testing";
-    if(Number(change.until)&&now-Number(change.until)>30*864e5) return null;
-    return change.verdict==="better"&&color!=="red"&&color!=="orange"?"healed":"failed";
+    // Owner, 2026-12-16: a healthy one leaves by itself (hospitalLeavesAt) and goes on in «Sanos»; one that
+    // did not improve stays until she changes it again or leaves it as it is.
+    const healed=change.verdict==="better"&&color!=="red"&&color!=="orange";
+    if((healed||color==="green")&&Number(change.until)&&now>hospitalLeavesAt(change)) return null;
+    return healed?"healed":"failed";
   }
   // 🩺 Revisor de variantes (owner's request 2026-11-22). Since 14 Apr 2026 Amazon pays the
   // onsite commission only for the same ASIN variant (or one in the same category) as the
@@ -3395,6 +3643,15 @@
     return m?m[1]:"";
   }
 
+  // The number of the Amazon account itself, in the same page (seen in Associates on 2026-12-10, next to the
+  // store ID). Unlike the creator ID it should not depend on the chosen store. "" when absent or ambiguous.
+  function amazonCustomerFromHtml(html){
+    const flat=String(html||"").replace(/&quot;/g,'"').replace(/\\+"/g,'"'), ids=new Set();
+    for(const m of flat.matchAll(/"customer_?id"\s*:\s*"(A[A-Z0-9]{8,20})"/gi)) ids.add(m[1]);
+    for(const m of flat.matchAll(/<meta\b[^>]*>/gi)) if(/name=["'](?:auth-)?customer[-_]?id["']/i.test(m[0])){ const v=(m[0].match(/content=["'](A[A-Z0-9]{8,20})["']/)||[])[1]; if(v) ids.add(v); }
+    return ids.size===1?[...ids][0]:"";
+  }
+
   // Amazon gives every new storefront a default handle ("influencer-e8cf5a08") until the
   // creator picks one. For those, the username is the storefront's public name instead
   // (owner's request, 2026-11-13).
@@ -3411,12 +3668,15 @@
   }
   // The version live in the Chrome Web Store (owner, 2026-12-05): Administración → En línea marks older
   // ones yellow. Update it the day Google approves a release (newer test builds count as up to date).
-  const STORE_VERSION="25.63.0";
+  const STORE_VERSION="25.66.0";
 
   // What's new (25.40.0, owner's request 2026-11-10). One entry per version with
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
+    {version:"25.66.0",items:["🎬 ¿Qué videos quieres revisar?: en Campañas para mis videos y en el Hospital escoges los más nuevos, los más viejos o un tramo, y «Seguir donde me quedé» continúa con los que faltan.","🤝 Campañas de la marca en el chat: debajo de la foto, un botón abre las campañas que tienes con esa marca: Activas, Completadas y Disponibles, con la foto del producto.","🩺 Hospital: en Recuperación, los videos que mejoraron salen solos a los 14 días, y los que no mejoraron se quedan hasta que los cambies otra vez o pulses «Dejarlo así».","📦 Lista de videos: si Amazon falla al darla, Mila.Desk lo intenta de nuevo y de otra forma antes de mostrar el error.","🔐 Sesión: si dejas la ventanita abierta mucho tiempo, se renueva sola; un código bueno ya no parece vencido.","🏷️ Etiquetas de tu storefront: salen antes y ya no muestran campañas que podían estar llenas, solo las que aceptaste.","🔧 Arreglos: puedes ver la contraseña mientras la escribes, y si Chrome bloquea Amazon, Mila.Desk te dice cómo permitirlo."]},
+    {version:"25.65.0",items:["🖼️ Tu foto: el círculo de arriba en la ventanita muestra la foto de tu storefront, y se cambia sola si la cambias en Amazon.","🔎 Búsquedas de Amazon: cada producto muestra si tiene campaña (o si ya la aceptaste) y su %, el pago por clic, el descuento o cupón y si ya hablaste con la marca, con filtros arriba.","📌 La barra de Mila.Desk en Amazon se queda pegada arriba al bajar la página.","📊 Mis ganancias: escoge un mes en el Resumen, toca una barra de la gráfica para ver el detalle de ese día, y mira el resumen rápido con los bounties y el detalle por producto.","💰 ¿Vale la pena grabar?: ahora muestra cuánto paga Amazon por clic y el presupuesto, si tienes ese programa.","🩺 Hospital: «No revisar los videos sanos» salta los que salieron bien en las últimas 24 horas; los videos limitados ya no dicen «no publicado» y los que no tienen sonido salen en su pestaña «Sin sonido».","🔔 Sonidos: Mila.Desk suena al terminar, cuando hay una campaña disponible o si algo falla. Se apagan en Configuración.","🚫 Marcas tachadas: en los mensajes de Creator Connections dicen en rojo «NO ESCRIBIR» y el motivo.","✅ Campañas para mis videos: al aceptar una campaña, baja sola a «Campañas aceptadas sin video enviado» en cuanto Amazon la muestra.","📋 Pendientes más simple: las campañas que sigues, las campañas sin contenido y las colaboraciones sin terminar.","🔧 Arreglos: la traducción con IA ya no contesta un saludo corto en vez de traducirlo, y un análisis nuevo ya no choca con uno anterior."]},
+    {version:"25.63.0",items:["📊 Mis ganancias: en el Área de trabajo ves lo que ganaste en Asociados, On-site y Creator Connections, por día, mes, año o desde que tienes Mila.Desk.","⏱️ No cierres esta página: mientras Mila.Desk trabaja, una etiqueta arriba te avisa; cuando termina, se pone verde.","🔐 Tu cuenta de Amazon: Mila.Desk te reconoce aunque cambies de tienda de Asociados, para que Premium no se cierre por error.","🛍️ Mi storefront: abre al instante y también se encuentra si tienes elegida otra tienda de Asociados.","💳 Empezar a pagar ya: si estás en prueba con tarjeta y quieres usar la IA, puedes terminar la prueba y pagar ahora, desde Configuración → Tu acceso. Antes ves el monto y confirmas.","🌐 Traducir tu respuesta: los botones salen encima de tus mensajes predeterminados, para que no se pierdan.","🩺 Hospital: si solo cambiaste los productos y el video ya salía bien, vuelve a «Sano» sin esperar 7 días.","🔧 Arreglos: avisos rojos más claros si algo falla al pagar, crear tu cuenta o entrar."]},
     {version:"25.62.0",items:["🩺 Hospital con dos botones: «Revisar mis videos» y «Revisar variantes». Mientras revisa, ves en grande «32 de 50».","🔴 Hospital: cada video rojo dice el motivo exacto (sin ASIN, el producto no se vende o no está disponible) y tiene su botón para editarlo en Amazon.","✋ Hospital: «Dejarlo así: no revisarlo más» en los videos rojos y naranjas. «No es el mismo producto» ahora se guarda en tu cuenta y ese color ya no se vuelve a revisar.","🎨 Etiquetar en Creator Hub: cada color que usas queda tachado con «✓ Usado» y ves «Ya usaste X de N».","📦 Campañas para mis videos: barra de progreso al aceptar y al enviar («Aceptando 2 de 5: marca»), y la foto del producto en cada campaña disponible.","⏱️ Si Amazon tarda más de un minuto en responder, Mila.Desk sigue con lo siguiente en vez de quedarse detenida."]},
     {version:"25.61.0",items:["🌐 Traducir en el chat de Creator Connections: debajo de cada mensaje, de la marca o tuyo, sale «Traducir» y la traducción al español sale en un cuadro debajo. Usa el traductor que trae Chrome, gratis y sin límite; con suscripción pagada, si Chrome no puede, traduce la IA (hasta 50 al día). Se apaga en Configuración → Funciones en Amazon.", "✍️ Tu respuesta en inglés: cuando escribes en el cuadro del chat salen «Traducir con Google», que cambia tu texto al inglés (con «Deshacer»), y, con suscripción pagada, «Traducir con IA», que corrige y mejora tu mensaje y te muestra el inglés con su español para que elijas «Usar esta respuesta». Nunca se envía solo.", "🩺 Hospital con «Consulta» y «Recuperación»: cuatro estados (Urgente, Hay que cambiarlo, En observación, Sano), «Qué hacer hoy» con los 5 videos que más lo necesitan, y la medición de cada arreglo desde que Amazon lo aprueba.", "🗑️ Hospital: en un video con varios productos, cada ASIN sale en verde o en rojo, y «Quitar ese producto del video» abre la edición en Amazon con el producto no disponible marcado en rojo. También «Buscar el producto nuevo» y buscar el mismo producto en otras páginas.", "🔎 Filtrar campañas: «Todas las campañas abiertas» es el botón principal, «Free Samples de la comunidad» pasa a ser un filtro y cada campaña tiene «Escribir a la marca».", "⏳ «Progreso del análisis» sale arriba de todo mientras corre, y un análisis que deja de avanzar ya no se queda «en curso» para siempre.", "💬 Configuración → Comunidad: «Dejar una reseña» y «Unirme a la comunidad de WhatsApp»."]},
     {version:"25.60.0",items:["📣 Encuestas en los avisos: algunos avisos traen una pregunta con botones para responder (por ejemplo «Voy a asistir» o «No puedo ir»). Tu respuesta le llega a Mila.Desk y el aviso se cierra.","🪪 Visitas de tu media kit: en el Área de trabajo, al abrir «Mi media kit», la tarjeta «Con Mila.Desk» muestra cuántas veces abrieron tu media kit publicado y cuántas en los últimos 7 días. Solo se cuenta el número, nada de quién lo visitó.","🏆 «Con Mila.Desk»: en el Área de trabajo, encima del Tiempo ahorrado, ves lo que llevas logrado con cada herramienta: campañas aceptadas y videos enviados, marcas a las que les escribiste y cuántas te respondieron, mensajes predeterminados usados, videos arreglados en el Hospital, videos descargados y pines creados.","▶️ «Analizar» ya no se detiene si no tienes Creator Connections abierto: Mila.Desk lo abre solo y empieza.","🆓 «Analizar conversaciones», Resultados y Colaboraciones son gratis: se arregló que a quien no tenía Premium le pedía activarlo al analizar.","⏳ Si pulsas «Analizar» mientras ya hay un análisis en marcha, sigue el que estaba y ves su progreso (antes lo daba por fallido).","💬 WhatsApp de la marca: en Colaboraciones, junto al correo y el formulario, guardas el WhatsApp de la marca y lo abres con un clic. Se guarda en tu cuenta.","🩺 Hospital: a los videos que ya no tienen dónde mostrarse les salen «Eliminar en Amazon» (abre tu lista de videos con ese video marcado en rojo y el botón «Eliminar» a la vista) y «Ocultar del Hospital»."]},
@@ -3578,7 +3838,7 @@
   // 🧯 Errores (owner, 2026-12-02): what failed, cleaned before it leaves the computer. No links
   // (they can carry tokens), emails, long codes or numbers; extension paths keep only the file name.
   // Offline and «tab closed» noise is not an error worth reporting (null).
-  const ERROR_NOISE=/Failed to fetch|NetworkError|Load failed|network error|message port closed|Receiving end does not exist|Could not establish connection|Extension context invalidated|The user aborted|AbortError|ResizeObserver loop/i;
+  const ERROR_NOISE=/Failed to fetch|NetworkError|Load failed|network error|message port closed|message channel closed|Receiving end does not exist|Could not establish connection|Extension context invalidated|The user aborted|AbortError|ResizeObserver loop/i;
   function cleanError(message){
     let s=String(message??"").replace(/^(Uncaught\s+)?(\(in promise\)\s*)?/i,"");
     if(!s.trim()||ERROR_NOISE.test(s)) return null;
@@ -3594,7 +3854,7 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,cleanError,
-    RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,announcementText,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    amazonCustomerFromHtml,RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,announcementText,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,hospitalLeavesAt,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
@@ -3606,16 +3866,16 @@
     isCreatorVideoId,isBrandVideoId,isProductVideoId,parseRelatedVideosHtml,extractCarouselIds,extractVideoTitles,sampleVideoIds,parseRelatedVideoCards,summarizeVideoPool,parseBestSellersRank,
     computeVideoPlacement,placementContextNote,recordAdvice,
     onsiteRateRange,formatPercentEs,formatOnsiteCommission,realRateBreakdown,
-    createPacer,amazonRequestClass,walkTokenPages,toJoinedCampaign,uniqueBy,campaignSearchRows,
-    toOpenOpportunities,matchJoinedCampaigns,chooseProductCampaign,parseBoughtBadge,formatBoughtLabel,
+    createPacer,amazonRequestClass,walkTokenPages,toJoinedCampaign,uniqueBy,campaignSearchRows,clickPayFromSearch,
+    toOpenOpportunities,matchJoinedCampaigns,bannedCoverWord,spanishWord,hospitalSkip,videoPick,pickFresh,campaignWatchBlock,searchTileDeal,searchMark,searchMarkShown,chooseProductCampaign,parseBoughtBadge,formatBoughtLabel,
     mergeDemandObservation,
     toRadarRow,extractRadarRows,mergeRadarRow,radarFromDetailText,formatBudgetShort,normalizeBrand,freeSampleBrandSet,freeSampleCampaignUrl,SAMPLE_CATEGORIES,knownSampleCategories,brandCategoryNodes,sampleCategoryNames,sampleCategoryOptions,matchesSampleCategory,uniqueBrandNames,freeSampleDuplicate,conversationPositionHint,staleViCacheKeys,radarKey,radarStatus,
     SAVED_MESSAGE_LIMITS,ADDRESS_MESSAGE_ID,defaultSavedMessages,normalizeSavedMessages,fillMessageTemplate,savedMessageParts,tooLongParts,
-    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,campaignWatchMerge,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,mergeBackupDoc,backupSize,
+    storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,campaignWatchMerge,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,sameData,mergeBackupDoc,backupSize,
     OUTREACH_LIMITS,outreachBrandRows,campaignFilterRows,campaignFilterView,campaignProductGroups,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
     recordScore,siblingsFromHtml,variantNamesFromHtml,colorSiblingsFromHtml,variantNeeds,sharedCampaignList,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
-    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,mentorFreeYearEnd,firstPaidCharge,earningsSummary,usdToDop,earningsCsv,mentorCommissions,commissionRate,mentorRateNow,tieredUntil,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
+    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,ALLIANCE_MONTHS,mentorFreeYearEnd,firstPaidCharge,earningsSummary,usdToDop,earningsCsv,earningsChunks,earningsMonths,earningsDayRow,earningsMerge,EARNING_PERIODS,earningsPeriod,earningsView,EARN_DETAIL_PERIODS,earningsDetailPeriod,earningsDetail,mentorCommissions,COMMISSION_MIN_CENTS,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
     ORIGIN,ACCESS_PLAN_LABELS,normalizeAccess,describeAccess,accessPlanLabel,trialOffer,profileInitial,identifiedSalesDays,redeemMessage,FEEDBACK_LIMITS,feedbackBrowser,feedbackCheck,feedbackMessage,
-    COLLAB_STAGES,findCollaborationKey,parseReportMoney,parseSalesRow,mergeSalesDays,normalizeCcDays,mergeCcDays,withCcEarnings,salesCatalog,salesProductsKey,SALES_PANEL_ENABLED,parseLinkedProductRow,salesLinkedKey,keepLinkedProducts,ownSalesCatalog,keepSalesProducts,salesProductFromFacts,addSalesProducts,pricesForDate,deduceDaySales,isConversationListMarker,isCreatorConnectionsUrl,pickConversationTab,ANALYSIS_SNAPSHOT_KEYS,cancelledAnalysisState,FEATURE_SWITCHES,normalizeFeatures,videoCoverUrl,videoDurationSecs,videoCoverStats,videoHealth,acceptedCampaignUrl,campaignIdFromUrl,sameBrand,acceptedCampaignsForBrand,mergeAcceptedCampaigns,unlinkedAcceptedCampaigns,campaignLabel
+    COLLAB_STAGES,findCollaborationKey,parseReportMoney,parseSalesRow,mergeSalesDays,normalizeCcDays,mergeCcDays,withCcEarnings,salesCatalog,salesProductsKey,SALES_PANEL_ENABLED,parseLinkedProductRow,salesLinkedKey,keepLinkedProducts,ownSalesCatalog,keepSalesProducts,salesProductFromFacts,addSalesProducts,pricesForDate,deduceDaySales,isConversationListMarker,isCreatorConnectionsUrl,pickConversationTab,ANALYSIS_SNAPSHOT_KEYS,cancelledAnalysisState,FEATURE_SWITCHES,normalizeFeatures,videoCoverUrl,videoDurationSecs,videoCoverStats,videoHealth,acceptedCampaignUrl,campaignIdFromUrl,sameBrand,acceptedCampaignsForBrand,mergeAcceptedCampaigns,unlinkedAcceptedCampaigns,chatCampaignRows,chatOpenCampaignRows,campaignLabel
   });
 })(typeof globalThis!=="undefined"?globalThis:self);
