@@ -88,6 +88,29 @@ button .mi,a .mi{margin-right:2px}
 .oc{display:grid;gap:2px;text-align:left;background:#111;border:1px solid rgba(74,222,128,.35);border-radius:12px;padding:10px 14px;min-width:240px;max-width:520px}
 .oc b{font-size:14px}.oc small{color:var(--m);font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oc:hover{border-color:var(--ok)}
 .person{cursor:pointer}.person:hover{border-color:var(--o)}.person.on-now{border-color:rgba(74,222,128,.45)}.person.ver-ok{border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.05)}.person.ver-old{border-color:rgba(250,204,21,.6);background:rgba(250,204,21,.06)}
+/* En línea, redesign (owner 2026-12-14): plan color on the left border and chip, online = green ring on the photo */
+.person.pr{display:grid;grid-template-columns:40px minmax(140px,1.1fr) 2fr auto auto;gap:14px;border-left:4px solid var(--c,#333)}
+.pl-pagando{--c:#ff5800}.pl-prueba{--c:#60a5fa}.pl-fallido{--c:#f87171}.pl-regalo{--c:#c084fc}.pl-codigo{--c:#2dd4bf}.pl-gratis{--c:#6b6b6b}
+.person.pr:hover{border-left-color:var(--c)}
+.pr .av{position:relative;width:38px;height:38px;border-radius:50%;background:#1e1e1e;display:grid;place-items:center;font-weight:800;color:#ddd;text-decoration:none}
+.pr .av img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.pr .av i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#444;border:2px solid #111}
+.pr a.av:hover{box-shadow:0 0 0 2px var(--o)}.pr a.av::before{content:"";position:absolute;inset:-8px;border-radius:50%}
+.pr.on .av{box-shadow:0 0 0 2px var(--ok)}.pr.on .av i{background:var(--ok);animation:onpulse 1.6s infinite}
+@keyframes onpulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.6)}100%{box-shadow:0 0 0 7px rgba(74,222,128,0)}}
+@media(prefers-reduced-motion:reduce){.pr.on .av i{animation:none}}
+.pr .nm b{display:flex;align-items:center;gap:6px}.pr .nm small{display:block;color:var(--m);font-size:12px}.pr.on .nm small{color:var(--ok);font-weight:700}
+.pr .pmark{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--o);color:#fff}.pr .pmark svg{width:12px;height:12px}
+.pr .newtag{display:inline-block;vertical-align:middle;background:#16a34a;color:#fff;font-size:10.5px;font-weight:800;line-height:1;border-radius:4px;padding:4px 6px}
+.pr .chips{display:flex;flex-wrap:wrap;gap:6px}
+.pr .chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:800;border-radius:999px;padding:4px 10px;white-space:nowrap}
+.pr .chip svg{width:13px;height:13px}
+.pr .chip.plan{background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c);border:1px solid color-mix(in srgb,var(--c) 45%,transparent)}
+.pr .chip.plan.solid{background:var(--c);color:#fff;border-color:var(--c)}
+.pr .chip.role{background:#1c1c1c;color:#f1f1f1;border:1px solid #3a3a3a}
+.pr .chip.from{color:var(--m);border:1px dashed #3a3a3a;font-weight:700}
+.pr .ver{font:700 11.5px ui-monospace,Menlo,monospace;color:var(--m);white-space:nowrap}.pr .ver.ok{color:var(--ok)}.pr .ver svg{width:12px;height:12px;vertical-align:-2px}.pr .ver.old{color:#facc15}
+@media(max-width:860px){.person.pr{grid-template-columns:40px 1fr;}.pr .chips,.pr .ver,.pr .nums{grid-column:2}}
 .person .nums{display:flex;gap:14px;color:var(--m);font-size:12px;white-space:nowrap}.person .nums b{color:var(--w)}
 .od{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}
 .od .od-box{width:100%;max-width:640px;max-height:92vh;overflow-y:auto;background:var(--b2);border:1px solid var(--l);border-radius:16px;padding:20px}
@@ -190,6 +213,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
   <div class="row" style="margin-bottom:10px"><input id="onlineSearch" placeholder="Buscar por usuario" style="flex:1;min-width:200px">
     <select id="onlinePlan" aria-label="Plan"><option value="">Todos los planes</option><option value="pagando">Pagando</option><option value="prueba">En prueba</option><option value="fallido">Pago fallido</option><option value="codigo">Código</option><option value="regalo">Regalo</option><option value="gratis">Sin Premium</option></select></div>
   <div class="hint" id="onlineViewHint"></div>
+  <div class="hint" id="onlineLegend" style="margin:4px 0 10px">Borde y etiqueta de color = plan: <b style="color:#ff5800">Pagando</b> · <b style="color:#60a5fa">En prueba</b> · <b style="color:#f87171">Pago fallido</b> · <b style="color:#c084fc">Regalo</b> · <b style="color:#2dd4bf">Código</b> · <b style="color:#8a8a8a">Sin Premium</b>. Aro verde que late en la foto = en línea ahora. Círculo naranja junto al nombre = socia: birrete mentora, teléfono influencer, regalo afiliado. Cuadro verde «Nuevo» = se registró hace 7 días o menos. Versión en amarillo = no tiene la más nueva. «Afil. de» = afiliada de una mentora. Toca la foto para abrir su storefront; toca el resto para ver su ficha.</div>
   <div class="list" id="onlineList"></div>
   <div class="hint" id="onlineMsg"></div>
 </section>
@@ -237,7 +261,7 @@ button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.9
 </section>
 
 <section id="mentoras">
-  <div class="head"><div><h2>Afiliados</h2><div class="hint">Una por cada lista de códigos con nombre o creada aquí con su cuenta. Sus alumnos, su cuenta, la alianza de 6 meses, comisiones y más códigos.</div></div><button id="mentorsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
+  <div class="head"><div><h2>Afiliados</h2><div class="hint">Una por cada lista de códigos con nombre o creada aquí con su cuenta. Sus alumnos, su cuenta, la alianza de 3 meses, comisiones y más códigos.</div></div><button id="mentorsRefresh" type="button"><i data-icon="refresh-cw"></i> Actualizar</button></div>
   <div id="mentorList" class="list"><div class="empty">Cargando…</div></div>
   <div id="mentorMsg" class="msg" role="status"></div>
 </section>
