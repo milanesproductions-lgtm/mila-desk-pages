@@ -75,6 +75,13 @@
     const text = Number.isFinite(until) && until > Date.now() ? `Pago fallido · Premium hasta ${date(new Date(until).toISOString())}` : 'Pago fallido · sin Premium';
     return ` <span class="tag warn" title="Paddle sigue intentando cobrar; si lo logra, Premium vuelve solo">${icon('triangle-alert')} ${esc(text)}</span>`;
   }
+  // «Esperando tarjeta» (owner 2026-12-18): she redeemed a code that asks for a card but hasn't put
+  // it yet, so she has no access row and no subscription; until now that looked like any free account.
+  function cardWaitTag(r) {
+    const mentor = mentors.get(r.user_id);
+    if (r.plan || !mentor || subStates.has(r.user_id) || selfAffiliate(r.user_id, mentor)) return '';
+    return ` <span class="tag warn" title="Canjeó el código, pero sus días gratis y su Premium empiezan cuando ponga la tarjeta en la página de pago">${esc(`Esperando tarjeta · código de ${mentor}`)}</span>`;
+  }
   // Registros (owner, 2026-12-05): no «Amazon: handle» line; a user icon next to the name opens her
   // linked storefront (grey while not linked yet), and «Desligar» stays.
   function amazonLinkCell(r) {
@@ -360,7 +367,7 @@
         : `<button type="button" class="primary" data-grant-email="${esc(r.email)}" data-grant-name="${esc(r.username || r.email)}" data-grant-unconfirmed="${r.email_confirmed ? '' : '1'}">Dar acceso</button>`;
       return `<tr><td><b>${esc(r.username || 'Sin usuario')}</b>${amazonLinkCell(r)}${mentorTag(r.user_id)}</td><td class="small">${esc(r.email)}</td><td class="small">${esc(date(r.created_at))}</td>`
         + `<td>${r.email_confirmed ? '<span class="tag ok">Confirmado</span>' : '<span class="tag warn">Pendiente</span>'}</td>`
-        + `<td>${hasAccess(r) ? `<span class="tag ok">${esc(accessText(r))}</span>` : '<span class="tag">Gratis</span>'}${failedTag(r)}</td><td>${button}</td></tr>`;
+        + `<td>${hasAccess(r) ? `<span class="tag ok">${esc(accessText(r))}</span>` : '<span class="tag">Gratis</span>'}${failedTag(r)}${cardWaitTag(r)}</td><td>${button}</td></tr>`;
     }).join('') : `<tr><td colspan="6" class="empty">${q ? 'No hay cuentas que coincidan.' : signupView === 'hoy' ? 'Nadie se ha registrado hoy todavía. Toca otro número o busca arriba para ver cuentas de otros días.' : 'No hay cuentas en este grupo.'}</td></tr>`;
   }
   async function grantFromSignups(button) {
