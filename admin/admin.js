@@ -895,7 +895,11 @@
     const charging = rows.filter(r => r.next_at && !r.cancel_at && r.status !== 'paused');
     const within = d => charging.filter(r => Date.parse(r.next_at) - now <= d * day);
     const sum = list => list.reduce((a, r) => a + (Number(r.amount_cents) || 0), 0);
-    const w7 = within(7), w30 = within(30), firsts = charging.filter(r => r.status === 'trialing'), cancels = rows.filter(r => r.cancel_at);
+    // Rest of this month instead of 30 days (owner 2026-12-19: 30 days already reached next month's charges).
+    const monthEnd = new Date(new Date(now).getFullYear(), new Date(now).getMonth() + 1, 1).getTime();
+    const wMonth = charging.filter(r => Date.parse(r.next_at) < monthEnd);
+    const monthLabel = new Date(monthEnd - 1).toLocaleDateString('es-DO', { day: 'numeric', month: 'long' });
+    const w7 = within(7), firsts = charging.filter(r => r.status === 'trialing'), cancels = rows.filter(r => r.cancel_at);
     const when = iso => { const d = Math.round((Date.parse(iso) - now) / day); return d <= 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`; };
     const short = iso => new Date(iso).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
     const what = r => {
@@ -909,7 +913,7 @@
     const history = r => { const h = paid[r.user_id]; return h ? `${h.n} ${h.n === 1 ? 'vez' : 'veces'} · ${esc(usd(h.cents))}<br><span class="small">último: ${esc(short(h.last))}</span>` : '<span class="small">Nunca ha pagado</span>'; };
     return `<div class="eg-subs" style="margin-bottom:14px">
         <div><b>${w7.length} · ${esc(usd(sum(w7)))}</b><span>en los próximos 7 días${esc(keepText(sum(w7)))}</span></div>
-        <div><b>${w30.length} · ${esc(usd(sum(w30)))}</b><span>en los próximos 30 días${esc(keepText(sum(w30)))}</span></div>
+        <div><b>${wMonth.length} · ${esc(usd(sum(wMonth)))}</b><span>lo que queda de este mes (hasta el ${esc(monthLabel)})${esc(keepText(sum(wMonth)))}</span></div>
         <div><b>${firsts.length}</b><span>primer cobro al terminar la prueba (los más importantes de revisar)</span></div>
         <div><b>${cancels.length}</b><span>cancelaron y no se les cobrará</span></div>
       </div>
