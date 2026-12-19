@@ -3658,7 +3658,13 @@
   // Amazon default handles: "influencer-e8cf5a08" and "usereqrd1tq1yv" (seen 2026-11-30).
   // «Recientes» in Resultados (owner 2026-12-18): whole days since a brand's last message, by the
   // calendar of the person's computer (0 = today), or null without a date or older than `within` days.
-  const RECENT_DAYS=14;
+  // 2026-12-19: only brands that answered, last 7 days.
+  const RECENT_DAYS=7;
+  // A message time from Amazon (epoch ms, as number or text, or an ISO date) → ISO, or null.
+  function messageTimeIso(v){
+    const n=Number(v), ms=Number.isFinite(n)&&n>1e12?n:Date.parse(String(v||""));
+    return Number.isFinite(ms)&&ms>0?new Date(ms).toISOString():null;
+  }
   function recentDays(iso,now=Date.now(),within=RECENT_DAYS){
     const at=Date.parse(iso||""); if(!Number.isFinite(at)||at>now+60000) return null;
     const day=ms=>{const d=new Date(ms);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());};
@@ -3864,7 +3870,7 @@
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
     PINTEREST_SOON,cleanError,
-    amazonCustomerFromHtml,RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,announcementText,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,RECENT_DAYS,recentDays,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,hospitalLeavesAt,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
+    amazonCustomerFromHtml,RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,announcementText,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,RECENT_DAYS,recentDays,messageTimeIso,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,hospitalLeavesAt,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
     lastMessageIso,buildEntityIndex,needsAnalysis,groupRowsByColumns,runPool,
