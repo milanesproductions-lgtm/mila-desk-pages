@@ -1395,6 +1395,7 @@
     invite: ['Invitación a Premium', '2 horas después de registrarse, si no tiene Premium. Una vez.'],
     card: ['Te falta poner tu tarjeta', '24 horas después de poner un código que pide tarjeta, si no la puso. Una vez.'],
     results: ['Esto ya lograste con Mila.Desk', 'El día 5 de su Premium (prueba o código), con sus resultados. Una vez.'],
+    payment: ['No pudimos cobrar tu suscripción', '1 hora después de un cobro fallido y otra vez a los 3 días si sigue sin pagar. Como mucho 2 al mes.'],
     reminder: ['¿Ya les escribiste a 100 marcas?', 'Si tiene Premium y lleva 7 días sin abrir Mila.Desk. Como mucho cada 14 días.']
   };
   let mailRows = [];
