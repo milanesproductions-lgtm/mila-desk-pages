@@ -289,16 +289,19 @@
     // shortcut: monthly or annual guessed from the amount (an annual charge is 100 USD or more); read the product if prices change.
     const kind = charges.length ? (Number(charges[charges.length - 1].total_cents) >= 10000 ? 'Anual' : 'Mensual') : '';
     const STATUS = { active: 'Activa, se renueva sola', on_trial: 'En prueba gratis', past_due: 'Pago fallido (Paddle sigue intentando)', canceled: 'Cancelada', paused: 'Pausada' };
+    // Paused or canceled for the end of the period: our table still says «active» until that day, Paddle already knows.
+    const mine = (upcoming?.rows || []).filter(r => r.user_id === id), stop = mine.length && mine.every(r => r.cancel_at || r.pause_at) ? mine[0] : null;
+    const state = stop && ['active', 'on_trial'].includes(sub?.status) ? `${stop.cancel_at ? 'Canceló' : 'Pausó'}: tiene acceso hasta el ${date(stop.cancel_at || stop.pause_at)} y no se le cobra` : '';
     const how = p.mentor ? `Por ${esc(p.mentor)} (código de socia)` : row?.source === 'codigo_beta' ? 'Con un código' : row?.source === 'admin' ? 'Regalo tuyo' : 'Sola, sin código de socia';
     return `<div class="stats">${[[usd(t.grossCents), 'pagado en total'], [usd(t.keepCents), 'te llega a ti'], [t.charges, t.charges === 1 ? 'cobro' : 'cobros'], [t.refunds, t.refunds === 1 ? 'reembolso' : 'reembolsos']].map(([n, s]) => `<div class="stat"><b>${esc(n)}</b><span>${esc(s)}</span></div>`).join('')}</div>
       <div class="od-info">
         ${row?.email ? `<span>Correo</span><b>${esc(row.email)}</b>` : ''}
         <span>Se registró</span><b>${esc(date(p.createdAt || row?.created_at))}</b>
         <span>Cómo llegó</span><b>${how}</b>
-        <span>Suscripción</span><b>${esc(sub ? STATUS[sub.status] || sub.status : 'Nunca se suscribió con tarjeta')}</b>
+        <span>Suscripción</span><b>${esc(state || (sub ? STATUS[sub.status] || sub.status : 'Nunca se suscribió con tarjeta'))}</b>
         ${kind ? `<span>Plan</span><b>${kind} (según el monto del último cobro)</b>` : ''}
         ${first ? `<span>Primer cobro</span><b>${esc(date(first))}</b><span>Lleva pagando</span><b>${months < 1 ? 'menos de un mes' : months === 1 ? '1 mes' : months + ' meses'}</b><span>Último cobro</span><b>${esc(date(last))}</b>` : ''}
-        ${sub?.access_until ? `<span>${sub.status === 'active' ? 'Próximo cobro' : 'Premium hasta'}</span><b>${esc(date(sub.access_until))}</b>` : ''}
+        ${sub?.access_until ? `<span>${sub.status === 'active' && !state ? 'Próximo cobro' : 'Premium hasta'}</span><b>${esc(date(sub.access_until))}</b>` : ''}
       </div>
       ${own.length ? `<h3>Sus movimientos</h3><div class="tablewrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cobrado</th><th>Te llega</th></tr></thead><tbody>${own.map(x => `<tr><td>${esc(date(x.occurred_at))}</td><td>${x.kind === 'refund' ? '<span class="tag warn">Reembolso</span>' : ['completed', 'paid'].includes(x.status) ? '<span class="tag ok">Cobro</span>' : esc(x.status)}</td><td>${esc(usd(x.total_cents))}</td><td><b>${esc(usd(x.kind === 'refund' ? -Number(x.net_cents || 0) : x.net_cents))}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="hint" style="margin-top:10px">Todavía no tiene cobros. Los pagos se guardan desde el 16 de noviembre de 2026.</div>'}`;
   }
@@ -892,20 +895,22 @@
     // A cancelled one replaced by another live subscription of the same person is a switch, not a
     // cancellation (chistescontati, 2026-12-12: trial cancelled to start paying now).
     const rows = rows0.filter(r => !(r.cancel_at && r.user_id && rows0.some(o => o !== r && o.user_id === r.user_id && !o.cancel_at)));
-    const charging = rows.filter(r => r.next_at && !r.cancel_at && r.status !== 'paused');
+    // A pause set for the end of the period (pause_at) isn't charged either (owner 2026-12-22, MilaTest5).
+    const charging = rows.filter(r => r.next_at && !r.cancel_at && !r.pause_at && r.status !== 'paused');
     const within = d => charging.filter(r => Date.parse(r.next_at) - now <= d * day);
     const sum = list => list.reduce((a, r) => a + (Number(r.amount_cents) || 0), 0);
     // Rest of this month instead of 30 days (owner 2026-12-19: 30 days already reached next month's charges).
     const monthEnd = new Date(new Date(now).getFullYear(), new Date(now).getMonth() + 1, 1).getTime();
     const wMonth = charging.filter(r => Date.parse(r.next_at) < monthEnd);
     const monthLabel = new Date(monthEnd - 1).toLocaleDateString('es-DO', { day: 'numeric', month: 'long' });
-    const w7 = within(7), firsts = charging.filter(r => r.status === 'trialing'), cancels = rows.filter(r => r.cancel_at);
+    const w7 = within(7), firsts = charging.filter(r => r.status === 'trialing'), cancels = rows.filter(r => r.cancel_at), pauses = rows.filter(r => !r.cancel_at && (r.pause_at || r.status === 'paused'));
     const when = iso => { const d = Math.round((Date.parse(iso) - now) / day); return d <= 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`; };
     const short = iso => new Date(iso).toLocaleDateString('es-DO', { day: 'numeric', month: 'short' });
     const what = r => {
       const h = paid[r.user_id];
       if (r.cancel_at) return `<span class="tag">Canceló</span> <span class="small">tiene acceso hasta el ${esc(short(r.cancel_at))}; no se le cobra</span>`;
-      if (r.status === 'paused') return '<span class="tag">Pausada</span>';
+      if (r.status === 'paused') return '<span class="tag">Pausada</span> <span class="small">no se le cobra y Premium está apagado</span>';
+      if (r.pause_at) return `<span class="tag">Pausó</span> <span class="small">tiene acceso hasta el ${esc(short(r.pause_at))}; no se le cobra</span>`;
       if (r.status === 'past_due') return '<span class="tag warn">Pago fallido</span> <span class="small">Paddle vuelve a intentar</span>';
       if (r.status === 'trialing') return '<span class="tag warn">Primer cobro</span> <span class="small">termina su prueba</span>';
       return `<span class="tag ok">Cobro n.º ${(h?.n || 0) + 1}</span>`;
@@ -916,11 +921,12 @@
         <div><b>${wMonth.length} · ${esc(usd(sum(wMonth)))}</b><span>lo que queda de este mes (hasta el ${esc(monthLabel)})${esc(keepText(sum(wMonth)))}</span></div>
         <div><b>${firsts.length}</b><span>primer cobro al terminar la prueba (los más importantes de revisar)</span></div>
         <div><b>${cancels.length}</b><span>cancelaron y no se les cobrará</span></div>
+        <div><b>${pauses.length}</b><span>pausaron y no se les cobrará</span></div>
       </div>
       ${rows.length ? `<div class="tablewrap"><table><thead><tr><th>Cuándo</th><th>Persona</th><th>Qué es</th><th>Monto</th><th>Ha pagado</th><th>Origen</th></tr></thead><tbody>${rows.map(r => `<tr>
-        <td>${r.next_at && !r.cancel_at ? `<b>${esc(short(r.next_at))}</b><br><span class="small">${esc(when(r.next_at))}</span>` : '<span class="small">—</span>'}</td>
+        <td>${r.next_at && !r.cancel_at && !r.pause_at ? `<b>${esc(short(r.next_at))}</b><br><span class="small">${esc(when(r.next_at))}</span>` : '<span class="small">—</span>'}</td>
         <td>${personCell(r.user_id)}</td><td>${what(r)}</td>
-        <td>${r.cancel_at || r.amount_cents == null ? '<span class="small">—</span>' : `<b>${esc(usd(r.amount_cents))}</b>${r.discount ? '<br><span class="small">con descuento</span>' : ''}${r.exact ? '' : '<br><span class="small">precio de lista</span>'}`}</td>
+        <td>${r.cancel_at || r.pause_at || r.amount_cents == null ? '<span class="small">—</span>' : `<b>${esc(usd(r.amount_cents))}</b>${r.discount ? '<br><span class="small">con descuento</span>' : ''}${r.exact ? '' : '<br><span class="small">precio de lista</span>'}`}</td>
         <td>${history(r)}</td><td class="small">${esc(mentors.get(r.user_id) || 'Público')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay cobros programados.</div>'}
       <div class="hint">Lo que Paddle tiene programado ahora mismo (consultado ${esc(date(upcoming.at))}). El monto ya trae el descuento y los impuestos. No usa el filtro de mes.${upcoming.failed ? ` Paddle no respondió por ${upcoming.failed} ${upcoming.failed === 1 ? 'suscripción' : 'suscripciones'}.` : ''} <button type="button" class="btn" data-enext-reload>${icon('refresh-cw')} Actualizar</button></div>`;
   }
