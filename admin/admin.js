@@ -108,6 +108,7 @@
       subStates = new Map((Array.isArray(subs) ? subs : []).map(x => [x.user_id, x]));
       signups = Array.isArray(rows) ? rows : [];
       amazonLinks = new Map((Array.isArray(links) ? links : []).map(l => [l.user_id, l]));
+      for (const l of amazonLinks.values()) if (l.handle && l.photo && !photoCache.get(l.handle)) photoCache.set(l.handle, l.photo);
       renderSignups();
       renderOnline();
       if (grants.length) renderGrants(); // emails and mentors for the access list
@@ -137,10 +138,10 @@
   };
   const agoText = at => { if (!at) return 'nunca'; const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 24 * 60 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
   let people = [];
-  // Storefront photos (owner 2026-12-14): asked to the extension, 3 at a time, for rows without one.
-  // On the web admin there is no extension: the initial stays. Kept here so a re-render shows them at once.
-  const photoCache = new Map();
-  let photoBusy = false;
+  // Storefront photos (owner 2026-12-14): asked to the extension, 3 at a time. Since 2026-12-22 their
+  // address is kept in the cloud and read again after a week, so the web admin (no extension) shows them too.
+  const photoCache = new Map(), photoTried = new Set();
+  let photoBusy = false, photoExtra = 60; // people not on screen, per opening: all are saved in a few visits
   async function loadPhotos() {
     const put = () => document.querySelectorAll('#onlineList a.av[data-handle]').forEach(a => {
       const url = photoCache.get(a.dataset.handle);
@@ -150,10 +151,15 @@
     if (photoBusy || !globalThis.chrome?.runtime?.sendMessage) return;
     photoBusy = true;
     try {
-      const todo = [...new Set([...document.querySelectorAll('#onlineList a.av[data-handle]')].filter(a => !a.querySelector('img')).map(a => a.dataset.handle))].filter(h => !photoCache.has(h));
+      const due = new Set([...amazonLinks.values()].filter(l => l.handle && !photoTried.has(l.handle) && !(l.photo && Date.now() - Date.parse(l.photo_at) < 7 * 864e5)).map(l => l.handle));
+      const todo = [...document.querySelectorAll('#onlineList a.av[data-handle]')].map(a => a.dataset.handle).filter(h => due.delete(h));
+      const extra = [...due].slice(0, photoExtra); photoExtra -= extra.length; todo.push(...extra);
       const worker = async () => { for (let h; (h = todo.shift());) {
+        photoTried.add(h);
         const r = await chrome.runtime.sendMessage({ type: 'MILA_ADMIN_STOREFRONT_PHOTO', handle: h }).catch(() => null);
-        photoCache.set(h, r?.ok ? r.photo || '' : ''); put();
+        if (!r?.ok || !r.photo) continue; // a failed read keeps the photo already saved
+        photoCache.set(h, r.photo); put();
+        await rpc('admin_storefront_photo_set', { p_handle: h, p_photo: r.photo }).catch(() => {});
       } };
       await Promise.all([worker(), worker(), worker()]);
     } finally { photoBusy = false; }
