@@ -3867,9 +3867,14 @@
       .replace(/\s+/g," ").trim();
     return s?s.slice(0,160):null;
   }
+  // Chrome's raw «disk full» error (FILE_ERROR_NO_SPACE) in words, inside whatever sentence carries it
+  // (a creator's Hospital stopped with it, owner 2026-12-22).
+  function plainError(message){
+    return String(message??"").replace(/(?:IO error:[^\n]*?)?FILE_ERROR_NO_SPACE(?:\s*\([^)]*\))?/g,()=>tr("Tu computadora no tiene espacio en el disco y Chrome no puede guardar. Libera espacio, cierra Chrome, ábrelo y vuelve a intentarlo."));
+  }
   const PINTEREST_SOON=true;
   root.MilaCore=Object.freeze({
-    PINTEREST_SOON,cleanError,
+    PINTEREST_SOON,cleanError,plainError,
     amazonCustomerFromHtml,RELEASE_NOTES,compareVersions,PRESENCE_EVERY_MIN,PRESENCE_ONLINE_MIN,presenceSummary,presenceStart,useKey,useWanted,useTrack,usePageName,useAmazonName,useWatch,USE_GROUPS,useLabel,amazonLinkMessage,subscriptionBlocksDelete,releaseNotesSince,pickAnnouncement,announcementPoll,announcementText,SOCIAL_NETS,socialText,miamiToIso,miamiText,releaseNoteParts,creatorHandleFromHtml,isDefaultCreatorHandle,storefrontNameFromHtml,RECENT_DAYS,recentDays,messageTimeIso,buildTasks,TASK_DONE_STAGES,tasksShareText,ORDER_FILTERS,ordersPageUrl,mergeOrderItems,presenceAdd,presenceStats,presenceText,presenceSplit,titleLogUpdate,mergeTitleLog,mergePresence,videoLooks,videoChangeStatus,videoChangeHistory,videoChangesReady,coverId,CHANGE_TEST_DAYS,productAvailabilityFromHtml,productBulletsFromHtml,asinByImageFromSearchHtml,productBrandFromHtml,searchResultsFromHtml,likelyReplacements,rowsToRemove,hospitalRecovery,hospitalLeavesAt,storeReviewGroups,MEDIA_KIT_NETWORKS,MEDIA_KIT_MAX_VIDEOS,storefrontPhotoFromHtml,mediaKitSlug,isMediaKitSlug,cleanMediaKit,mediaKitStats,videoHlsFromHtml,storefrontVideoItems,hlsBestVariant,hlsSegments,videoFileName,MEDIA_KIT_PROOF_TYPES,MEDIA_KIT_PROOF_MAX,mediaKitProofType,TASK_SHARE_SECTIONS,watchLevel,watchedCampaign,campaignAcceptBody,
     decodeBase64Loose,extractEntityId,conversationStorageKey,analyzeContextToken,summarizeKeyDiagnostics,
     buildEntityKeyMap,resolveStorageKey,dedupeResultsByEntity,mergeCloudAndLocalResults,cloudSyncPlan,newestUpdatedAt,
