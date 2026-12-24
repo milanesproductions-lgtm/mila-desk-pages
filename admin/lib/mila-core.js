@@ -2048,10 +2048,41 @@
     const vars={marca:row?.brand,brand:row?.brand,"campaña":row?.campaignName,campana:row?.campaignName,campaign:row?.campaignName,
       asin:row?.asin,enlace:row?.asin?`https://www.amazon.com/dp/${row.asin}`:"",link:row?.asin?`https://www.amazon.com/dp/${row.asin}`:"",
       comision:row?.ratePercent?`${Number(row.ratePercent).toFixed(0)} %`:"",commission:row?.ratePercent?`${Number(row.ratePercent).toFixed(0)} %`:"",
-      producto:row?.campaignName,product:row?.campaignName,video:row?.videoUrl};
+      producto:row?.productName||row?.campaignName,product:row?.productName||row?.campaignName,video:row?.videoUrl};
     return (Array.isArray(blocks)?blocks:[])
       .map(b=>String(b||"").replace(/\{\s*([\wñ]+)\s*\}/gi,(m,k)=>{ const v=vars[k.toLowerCase()]; return v==null?m:String(v).trim(); }).replace(/\s+/g," ").trim())
       .filter(Boolean).slice(0,OUTREACH_LIMITS.blocks);
+  }
+  // 🎁 «Me interesa» on Creator Connections (owner's request 2026-12-23): the message that asks for
+  // a sample, in English (what is sent) and in Spanish (so the creator knows what it says).
+  const INTEREST_TEMPLATE=Object.freeze({
+    en:"Hi {brand} team! I'm an Amazon content creator and I'd love to make a video about your {product}. Would you be open to sending me a sample? I would test it and film an honest video showing how it works for shoppers on Amazon. Thank you, I look forward to hearing from you!",
+    es:"¡Hola, equipo de {marca}! Creo contenido en Amazon y me encantaría hacer un video de su {producto}. ¿Podrían enviarme una muestra? La probaría y grabaría un video honesto que muestre cómo funciona a quienes compran en Amazon. ¡Gracias, espero su respuesta!"
+  });
+  const INTEREST_MAX=50;
+  // The storefront goes last, in the same message: Amazon joins line breaks.
+  function interestMessage(text,row,storefront=""){
+    const body=outreachParts([text],row)[0]||"";
+    return body&&storefront?`${body} My Amazon storefront: ${storefront}`:body;
+  }
+  // The campaigns the Radar hands to interesa.html, in its address or as a list (page data, not trusted): one per brand.
+  function interestRows(source){
+    let list=source; if(!Array.isArray(source)) try{ list=JSON.parse(decodeURIComponent(String(source||"").replace(/^#/,""))); }catch{}
+    const out=new Map();
+    for(const r of Array.isArray(list)?list.slice(0,INTEREST_MAX):[]){
+      const brand=String(r?.brand||"").replace(/\s+/g," ").trim().slice(0,100), brandKey=normalizeBrand(brand), campaignId=String(r?.campaignId||"");
+      if(!brandKey||out.has(brandKey)||!/^[A-Za-z0-9._:-]{1,80}$/.test(campaignId)) continue;
+      out.set(brandKey,{brand,brandKey,campaignId,campaignName:String(r.campaignName||"").slice(0,200),
+        asin:/^[A-Z0-9]{10}$/.test(String(r.asin||""))?r.asin:"",ratePercent:Number(r.ratePercent)||0});
+    }
+    return [...out.values()];
+  }
+  // «Aceptar también las campañas»: what to tell the creator about each one.
+  function acceptOutcome(accept){
+    if(!accept) return null;
+    if(accept.accepted) return {ok:true,text:"campaña aceptada"};
+    if(accept.reason==="joined") return {ok:true,text:"esa campaña ya estaba aceptada"};
+    return {ok:false,text:{gone:"campaña sin aceptar: ya no está abierta",full:"campaña sin aceptar: ya no tiene cupos"}[accept.reason]||"campaña sin aceptar: acéptala tú en Amazon"};
   }
   // 📤 Send a video to accepted campaigns (owner's request 2026-11-13). Amazon takes the
   // video's link (collaboration/creator/content/add, seen in Amazon's page code); the link is
@@ -3033,7 +3064,11 @@
     const bounty={};
     for(const name of new Set([...Object.keys(old.bounty||{}),...Object.keys(add.bounty||{})])) bounty[name]={...(old.bounty?.[name]||{}),...(add.bounty?.[name]||{})};
     const hasBounty=!!(old.bounty||add.bounty);
-    return {at:now,from,...(hasBounty?{bounty,bountyOk:!!(add.bountyOk||old.bountyOk)}:{}),stores,cc:{...oldCc,...(add.cc||{})},
+    // Pay per click (Sponsored) by period «from..to», the way Amazon gives it (owner 2026-12-24).
+    // From before stay only today's and the whole months: the other periods move every day.
+    const today=earnDay(now), stays=k=>{ const [f,t]=k.split(".."); return t>=today||(f.endsWith("-01")&&earningsMonths(f,f)[0]?.[2]===t); };
+    const ppc=old.ppc||add.ppc?{...Object.fromEntries(Object.entries(old.ppc||{}).filter(([k])=>stays(k))),...(add.ppc||{})}:null;
+    return {at:now,from,...(ppc?{ppc}:{}),...(hasBounty?{bounty,bountyOk:!!(add.bountyOk||old.bountyOk)}:{}),stores,cc:{...oldCc,...(add.cc||{})},
       blocked:Array.isArray(add.blocked)?add.blocked:(old.blocked||[]),
       products:Array.isArray(add.products)&&add.products.length?add.products:(old.products||[])};
   }
@@ -3070,6 +3105,7 @@
   }
   // What the page shows for one filter. Creator Connections only counts for periods of a month or more
   // (whole months touching it), since Amazon gives it per month.
+  const earningsPpcTotal=rows=>Math.round((rows||[]).reduce((a,r)=>a+(earnNum(r?.earningsAmount)||0),0)*100)/100;
   function earningsView(data,period){
     const r2=n=>Math.round(n*100)/100;
     const cur=earningsSum(data,period.from,period.to), prev=earningsSum(data,period.prevFrom,period.prevTo);
@@ -3094,7 +3130,9 @@
     }
     if(withCc) for(const [k,v] of Object.entries(data?.cc||{})){ if(k.length===10&&(k<period.from||k>period.to)) continue; const b=series.get(byMonth?k.slice(0,7):k); if(b&&b.cc!=null) b.cc+=Number(v)||0; }
     for(const [k,v] of bountyDays){ const b=k>=period.from&&k<=period.to&&series.get(byMonth?k.slice(0,7):k); if(b) b.bounty+=Number(v)||0; }
-    return {assoc:hasAssoc?r2(cur.assoc):null,onsite:r2(cur.onsite),cc:cc==null?null:r2(cc),bounty:bounty==null?null:r2(bounty),total:r2(total),prevTotal:r2(prevTotal),
+    return {assoc:hasAssoc?r2(cur.assoc):null,onsite:r2(cur.onsite),cc:cc==null?null:r2(cc),bounty:bounty==null?null:r2(bounty),
+      // Already inside Creator Connections: shown apart, never added to the total.
+      ppc:data?.ppc?.[`${period.from}..${period.to}`]??null,total:r2(total),prevTotal:r2(prevTotal),
       change:prevTotal>0?Math.round((total-prevTotal)/prevTotal*100):null,clicks:cur.clicks,items:cur.items,returned:cur.returned,
       byMonth,series:[...series].map(([label,b])=>({...b,label,value:r2(b.assoc+b.onsite+b.cc+b.bounty)}))};
   }
@@ -3683,12 +3721,13 @@
   }
   // The version live in the Chrome Web Store (owner, 2026-12-05): Administración → En línea marks older
   // ones yellow. Update it the day Google approves a release (newer test builds count as up to date).
-  const STORE_VERSION="25.67.0";
+  const STORE_VERSION="25.68.0";
 
   // What's new (25.40.0, owner's request 2026-11-10). One entry per version with
   // something to tell, newest first, in Spanish (translations in lib/i18n.js). A small
   // fix with nothing to tell gets no entry, so it shows nothing.
   const RELEASE_NOTES=Object.freeze([
+    {version:"25.68.0",items:["🙋 Me interesa: en la lista de campañas de Creator Connections, escríbele a una marca, o a varias a la vez, para pedir su producto. Ves el mensaje en inglés y en español antes de enviarlo.","💵 Ganancia por clics: en Mis ganancias, una tarjeta nueva dice cuánto te paga Amazon por los clics en tus enlaces (Sponsored), aunque nadie compre.","🔧 Mis ganancias: arreglamos el error que no dejaba actualizar en algunas cuentas, y el de «Este año» en Detalle por producto.","🟢 Campaña disponible: al tocar el aviso, el botón BUSCAR CAMPAÑAS parpadea para que sepas dónde seguir.","🕑 Recientes: ahora solo salen las marcas que te respondieron en los últimos 7 días.","🩺 Más arreglos: el número del Hospital en la barra de Amazon ya es el correcto, tu storefront se ve ordenado con videos de varios productos y, al pulsar Analizar, te quedas en la sección donde estabas."]},
     {version:"25.67.0",items:["💬 Mensajes predeterminados en un solo botón: en el chat de Creator Connections, «Mensajes predeterminados» los abre todos, y la tuerquita de al lado te lleva a editarlos o borrarlos.","🖥️ Chat más grande: el ícono junto a «Mensajes» agranda la ventana del chat para leer mejor, útil en pantallas pequeñas.","🕑 Recientes: en Resultados, las marcas con mensajes en los últimos 14 días, la más nueva arriba, y cuáles te escribieron y falta responder.","📍 Leer después: ahora está debajo de «Ver campañas», a la izquierda del chat, para dejar más espacio a la conversación.","⚠️ Errores más claros: si algo se detiene por un error, el aviso de arriba sale en rojo y con su propio sonido, en vez de decir «Listo».","👤 Tu nombre en Mila.Desk: en Tu cuenta eliges si usar el usuario del enlace de tu storefront o el nombre de tu storefront.","💳 Tu suscripción: si no se pudo cobrar al terminar tu prueba, o si está en pausa, la ventanita te dice qué hacer para seguir con tu mismo plan, sin comprar otro.","🔧 Arreglos: el acceso directo «Ganancias» ahora se llama «Informe de Amazon», para no confundirlo con «Mis ganancias»."]},
     {version:"25.66.0",items:["🎬 ¿Qué videos quieres revisar?: en Campañas para mis videos y en el Hospital escoges los más nuevos, los más viejos o un tramo, y «Seguir donde me quedé» continúa con los que faltan.","🤝 Campañas de la marca en el chat: debajo de la foto, un botón abre las campañas que tienes con esa marca: Activas, Completadas y Disponibles, con la foto del producto.","🩺 Hospital: en Recuperación, los videos que mejoraron salen solos a los 14 días, y los que no mejoraron se quedan hasta que los cambies otra vez o pulses «Dejarlo así».","📦 Lista de videos: si Amazon falla al darla, Mila.Desk lo intenta de nuevo y de otra forma antes de mostrar el error.","🔐 Sesión: si dejas la ventanita abierta mucho tiempo, se renueva sola; un código bueno ya no parece vencido.","🏷️ Etiquetas de tu storefront: salen antes y ya no muestran campañas que podían estar llenas, solo las que aceptaste.","🔧 Arreglos: puedes ver la contraseña mientras la escribes, y si Chrome bloquea Amazon, Mila.Desk te dice cómo permitirlo."]},
     {version:"25.65.0",items:["🖼️ Tu foto: el círculo de arriba en la ventanita muestra la foto de tu storefront, y se cambia sola si la cambias en Amazon.","🔎 Búsquedas de Amazon: cada producto muestra si tiene campaña (o si ya la aceptaste) y su %, el pago por clic, el descuento o cupón y si ya hablaste con la marca, con filtros arriba.","📌 La barra de Mila.Desk en Amazon se queda pegada arriba al bajar la página.","📊 Mis ganancias: escoge un mes en el Resumen, toca una barra de la gráfica para ver el detalle de ese día, y mira el resumen rápido con los bounties y el detalle por producto.","💰 ¿Vale la pena grabar?: ahora muestra cuánto paga Amazon por clic y el presupuesto, si tienes ese programa.","🩺 Hospital: «No revisar los videos sanos» salta los que salieron bien en las últimas 24 horas; los videos limitados ya no dicen «no publicado» y los que no tienen sonido salen en su pestaña «Sin sonido».","🔔 Sonidos: Mila.Desk suena al terminar, cuando hay una campaña disponible o si algo falla. Se apagan en Configuración.","🚫 Marcas tachadas: en los mensajes de Creator Connections dicen en rojo «NO ESCRIBIR» y el motivo.","✅ Campañas para mis videos: al aceptar una campaña, baja sola a «Campañas aceptadas sin video enviado» en cuanto Amazon la muestra.","📋 Pendientes más simple: las campañas que sigues, las campañas sin contenido y las colaboraciones sin terminar.","🔧 Arreglos: la traducción con IA ya no contesta un saludo corto en vez de traducirlo, y un análisis nuevo ya no choca con uno anterior."]},
@@ -3893,9 +3932,10 @@
     toRadarRow,extractRadarRows,mergeRadarRow,radarFromDetailText,formatBudgetShort,normalizeBrand,freeSampleBrandSet,freeSampleCampaignUrl,SAMPLE_CATEGORIES,knownSampleCategories,brandCategoryNodes,sampleCategoryNames,sampleCategoryOptions,matchesSampleCategory,uniqueBrandNames,freeSampleDuplicate,conversationPositionHint,staleViCacheKeys,radarKey,radarStatus,
     SAVED_MESSAGE_LIMITS,ADDRESS_MESSAGE_ID,defaultSavedMessages,normalizeSavedMessages,fillMessageTemplate,savedMessageParts,tooLongParts,
     storefrontVideoUrl,creatorEditUrl,isStorefrontVideoUrl,videoSubmissions,closedElsewhere,otherAccountInChrome,maskEmail,TIME_SAVED,timeSavedAdd,timeSavedSummary,monthSummary,campaignWatchMerge,timeSavedDevices,timeSavedTotals,formatSaved,timeSavedCount,BACKUP_DOCS,BACKUP_ALWAYS_MERGE,BACKUP_MAX_BYTES,sameData,mergeBackupDoc,backupSize,
+    INTEREST_TEMPLATE,INTEREST_MAX,interestMessage,interestRows,acceptOutcome,
     OUTREACH_LIMITS,outreachBrandRows,campaignFilterRows,campaignFilterView,campaignProductGroups,asinInfoBody,asinInfoProducts,affiliateLink,asinFromText,shortProductName,pinTexts,outreachLabel,outreachAnalysisMap,outreachParts,outreachSendOk,outreachChat,addOutreachHistory,
     recordScore,siblingsFromHtml,variantNamesFromHtml,colorSiblingsFromHtml,variantNeeds,sharedCampaignList,variantSearchRows,otherVariantOpen,hospitalStoreItems,saysNoSamples,noSampleSuggestions,BLOCK_REASONS,addBlockedBrand,blockedEntry,blockedReasonText,FOLLOW_UP_DAYS,FOLLOW_UP_NO_REPLY,outreachNextAllowed,outreachTooSoon,addFollowUp,followUpView,brandAnsweredLast,
-    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,ALLIANCE_MONTHS,mentorFreeYearEnd,firstPaidCharge,earningsSummary,usdToDop,earningsCsv,earningsChunks,earningsMonths,earningsDayRow,earningsMerge,EARNING_PERIODS,earningsPeriod,earningsView,EARN_DETAIL_PERIODS,earningsDetailPeriod,earningsDetail,mentorCommissions,COMMISSION_MIN_CENTS,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
+    CODE_BATCH_LIMIT,groupBetaCodes,codeBatchCsv,mentorStudentState,mentorSummary,ALLIANCE_MONTHS,mentorFreeYearEnd,firstPaidCharge,earningsSummary,usdToDop,earningsCsv,earningsChunks,earningsMonths,earningsDayRow,earningsMerge,earningsPpcTotal,EARNING_PERIODS,earningsPeriod,earningsView,EARN_DETAIL_PERIODS,earningsDetailPeriod,earningsDetail,mentorCommissions,COMMISSION_MIN_CENTS,onlinePeople,storefrontUrl,PLAN_LABELS,PRESENCE_IDLE_DAYS,freeDaysLeft,partnerActivity,
     ORIGIN,ACCESS_PLAN_LABELS,normalizeAccess,describeAccess,accessPlanLabel,trialOffer,profileInitial,identifiedSalesDays,redeemMessage,FEEDBACK_LIMITS,feedbackBrowser,feedbackCheck,feedbackMessage,
     COLLAB_STAGES,findCollaborationKey,parseReportMoney,parseSalesRow,mergeSalesDays,normalizeCcDays,mergeCcDays,withCcEarnings,salesCatalog,salesProductsKey,SALES_PANEL_ENABLED,parseLinkedProductRow,salesLinkedKey,keepLinkedProducts,ownSalesCatalog,keepSalesProducts,salesProductFromFacts,addSalesProducts,pricesForDate,deduceDaySales,isConversationListMarker,isCreatorConnectionsUrl,pickConversationTab,ANALYSIS_SNAPSHOT_KEYS,cancelledAnalysisState,FEATURE_SWITCHES,normalizeFeatures,videoCoverUrl,videoDurationSecs,videoCoverStats,videoHealth,acceptedCampaignUrl,campaignIdFromUrl,sameBrand,acceptedCampaignsForBrand,mergeAcceptedCampaigns,unlinkedAcceptedCampaigns,chatCampaignRows,chatOpenCampaignRows,campaignLabel
   });
